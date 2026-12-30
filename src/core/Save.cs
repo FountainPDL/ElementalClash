@@ -1,0 +1,60 @@
+using System.Collections.Generic;
+using System.Text.Json;
+using Godot;
+
+public class SaveData
+{
+    public int Version { get; set; } = 1;
+    public int Quality { get; set; } = 1;          // 0 low, 1 medium, 2 high
+    public float Sfx { get; set; } = 0.8f;
+    public float Music { get; set; } = 0.5f;
+    public bool Shake { get; set; } = true;
+    public bool Flash { get; set; } = true;
+    public bool Cinematics { get; set; } = true;
+    public bool AutoCamera { get; set; } = true;
+    public bool LeftHanded { get; set; }
+    public float CamDistance { get; set; } = 9.5f;
+    public float CamHeight { get; set; } = 5.5f;
+    public float Sensitivity { get; set; } = 1f;
+    public float ButtonScale { get; set; } = 1f;
+    public float ButtonOpacity { get; set; } = 0.5f;
+    public Dictionary<string, float[]> Layout { get; set; } = new();
+    public int[] Team { get; set; } = { 0, 1, 2 };
+    public int Arena { get; set; }
+    public int[] Xp { get; set; } = new int[10];
+    public int BestWave { get; set; }
+    public int ArcadeCleared { get; set; }
+    public int BossRushCleared { get; set; }
+}
+
+public static class Save
+{
+    const string Path = "user://save.json";
+    public static SaveData Data = new();
+
+    public static void Load()
+    {
+        if (!FileAccess.FileExists(Path)) return;
+        try
+        {
+            using var f = FileAccess.Open(Path, FileAccess.ModeFlags.Read);
+            var d = JsonSerializer.Deserialize<SaveData>(f.GetAsText());
+            if (d == null || d.Xp?.Length != 10 || d.Team?.Length != 3) return;
+            d.Layout ??= new();
+            Data = d;
+        }
+        catch (System.Exception e) { GD.PushWarning("Save unreadable: " + e.Message); }
+    }
+
+    public static void Write()
+    {
+        try
+        {
+            using var f = FileAccess.Open(Path, FileAccess.ModeFlags.Write);
+            f?.StoreString(JsonSerializer.Serialize(Data));
+        }
+        catch (System.Exception e) { GD.PushWarning("Save failed: " + e.Message); }
+    }
+
+    public static int Level(int fighter) => Mathf.Min(20, 1 + (int)Mathf.Sqrt(Data.Xp[fighter] / 120f));
+}
