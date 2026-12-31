@@ -13,6 +13,8 @@ public partial class Main : Node
     public override void _Ready()
     {
         ProcessMode = ProcessModeEnum.Always;
+        // A steady 60 beats an uneven 90-120 and keeps the phone cooler.
+        Engine.MaxFps = 60;
         Save.Load();
         AddChild(new Audio());
         art = GD.Load<Texture2D>("res://art/title.jpg");
@@ -45,9 +47,7 @@ public partial class Main : Node
         layer.AddChild(screen);
         if (backdrop)
         {
-            var bg = new TextureRect { Texture = art, ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCovered, Modulate = new Color(.3f, .28f, .38f) };
-            bg.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-            screen.AddChild(bg);
+            screen.AddChild(new InkBackdrop());
         }
         else
         {
@@ -66,7 +66,7 @@ public partial class Main : Node
         foreach (var side in new[] { "left", "right" }) margin.AddThemeConstantOverride("margin_" + side, side_);
         foreach (var side in new[] { "top", "bottom" }) margin.AddThemeConstantOverride("margin_" + side, 22);
         s.AddChild(margin);
-        var v = Ui.Column(Ui.Label(title, 38, Colors.Gold));
+        var v = Ui.Column(Ui.Label(title, 44, Ui.Orange));
         margin.AddChild(v);
         return v;
     }
@@ -86,75 +86,64 @@ public partial class Main : Node
         EndBattle();
         Audio.Music("menu");
         var s = Screen(false);
-        var bg = new TextureRect { Texture = art, ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCovered, Modulate = new Color(.22f, .2f, .3f) };
-        bg.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        s.AddChild(bg);
-        // Full artwork, uncropped, on the left; menu on the right.
+        s.AddChild(new InkBackdrop());
+        // Full artwork, uncropped, on the left; menu banners on the right.
         var logo = new TextureRect { Texture = art, ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered };
         logo.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        logo.AnchorRight = .62f;
+        logo.AnchorRight = .6f;
+        logo.OffsetLeft = logo.OffsetTop = 24;
+        logo.OffsetBottom = -24;
         s.AddChild(logo);
         var menu = Ui.Column(
-            Ui.Button("ARCADE", () => Arcade(), 340),
-            Ui.Button("SURVIVAL", () => Start(Mode.Survival, null, Save.Data.Arena), 340),
-            Ui.Button("BOSS RUSH", () => BossRush(), 340),
-            Ui.Button("TRAINING", () => Guide(), 340),
-            Ui.Button("TEAM & ARENA", () => Team(), 340),
-            Ui.Button("SETTINGS", () => Settings(false), 340));
+            Banner("ARCADE", "Fight your way through the realms", Arcade),
+            Banner("SURVIVAL", "Endless waves", () => FighterSelect(() => StageSelect(() => Start(Mode.Survival, null, Save.Data.Arena)), Title)),
+            Banner("BOSS RUSH", "Only the strongest", BossRush),
+            Banner("TRAINING", "Learn every move", Guide),
+            Banner("FIGHTERS", "Build your team of three", () => FighterSelect(() => StageSelect(Title, "DONE"), Title)),
+            Banner("SETTINGS", "Quality, sound, controls", () => Settings(false)));
         menu.SetAnchorsPreset(Control.LayoutPreset.CenterRight);
         menu.GrowHorizontal = Control.GrowDirection.Begin;
         menu.GrowVertical = Control.GrowDirection.Both;
-        menu.OffsetRight = -70;
+        menu.OffsetRight = -64;
         s.AddChild(menu);
+        for (int i = 0; i < menu.GetChildCount(); i++)
+        {
+            // Banners snap in one after another.
+            var item = menu.GetChild<Control>(i);
+            item.Modulate = new Color(1, 1, 1, 0);
+            var tween = item.CreateTween();
+            tween.TweenInterval(.05 + i * .05);
+            tween.TweenProperty(item, "modulate:a", 1f, .18);
+        }
     }
 
-    void Team()
+    static Button Banner(string title, string note, Action run)
     {
-        var v = Body("CHOOSE YOUR THREE", true, 16);
-        var d = Save.Data;
-        var info = Ui.Label("Tap a fighter to add it to the team. The oldest pick drops out.", 20, Colors.LightGray, true);
-        var grid = new GridContainer { Columns = 6, SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
-        grid.AddThemeConstantOverride("h_separation", 10);
-        grid.AddThemeConstantOverride("v_separation", 10);
-        var order = Ui.Label("", 24);
-        void Refresh()
-        {
-            order.Text = $"Team: {Fighters.All[d.Team[0]].Name} (lead), {Fighters.All[d.Team[1]].Name}, {Fighters.All[d.Team[2]].Name}";
-            for (int i = 0; i < Fighters.All.Length; i++)
-            {
-                var b = grid.GetChild<Button>(i);
-                int slot = System.Array.IndexOf(d.Team, i);
-                var f = Fighters.All[i];
-                b.Text = $"{(slot >= 0 ? $"[{slot + 1}] " : "")}{f.Name}  Lv{Save.Level(i)}\n{f.Element} - {f.Title}";
-                b.Modulate = slot >= 0 ? Colors.White : new Color(.75f, .75f, .8f);
-            }
-        }
-        for (int i = 0; i < Fighters.All.Length; i++)
-        {
-            int k = i;
-            var f = Fighters.All[i];
-            var b = Ui.Button("", () =>
-            {
-                if (System.Array.IndexOf(d.Team, k) >= 0) { int at = System.Array.IndexOf(d.Team, k); (d.Team[0], d.Team[at]) = (d.Team[at], d.Team[0]); }
-                else d.Team = new[] { d.Team[1], d.Team[2], k };
-                info.Text = $"{f.Name}: skill {f.Skill}, burst {f.Burst}, assist {f.Assist}, awakening {f.Awaken}";
-                info.AddThemeColorOverride("font_color", f.Color.Lightened(.3f));
-                Save.Write();
-                Refresh();
-            }, 204, 76);
-            b.AddThemeFontSizeOverride("font_size", 15);
-            b.AddThemeColorOverride("font_color", f.Color.Lightened(.35f));
-            grid.AddChild(b);
-        }
-        v.AddChild(grid);
-        v.AddChild(order);
-        v.AddChild(info);
-        var arena = Ui.Button("", () => { }, 520);
-        void Name() => arena.Text = $"Arena {d.Arena + 1}/16: {Arenas.All[d.Arena].Name}";
-        void Step(int by) { d.Arena = (d.Arena + by + Arenas.All.Length) % Arenas.All.Length; Name(); Save.Write(); }
-        Name();
-        v.AddChild(Ui.Row(Ui.Button("<", () => Step(-1), 90), arena, Ui.Button(">", () => Step(1), 90), Ui.Button("BACK", Title, 180)));
-        Refresh();
+        var b = Ui.Button("", run, 420, 78);
+        var name = Ui.Label(title, 32, Ui.Paper);
+        name.HorizontalAlignment = HorizontalAlignment.Left;
+        var small = Ui.Label(note, 17, new Color("ffc27a"));
+        small.HorizontalAlignment = HorizontalAlignment.Left;
+        var box = new VBoxContainer { MouseFilter = Control.MouseFilterEnum.Ignore, Alignment = BoxContainer.AlignmentMode.Center };
+        box.AddThemeConstantOverride("separation", -4);
+        box.AddChild(name);
+        box.AddChild(small);
+        box.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        box.OffsetLeft = 34;
+        b.AddChild(box);
+        return b;
+    }
+
+    void FighterSelect(Action next, Action back)
+    {
+        var s = Screen();
+        s.AddChild(new FighterSelect { Next = next, Back = back });
+    }
+
+    void StageSelect(Action go, string goText = "FIGHT!")
+    {
+        var s = Screen();
+        s.AddChild(new StageSelect { Go = go, GoText = goText, Back = () => FighterSelect(() => StageSelect(go, goText), Title) });
     }
 
     void Arcade()
@@ -168,7 +157,7 @@ public partial class Main : Node
             b.SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter;
             list.AddChild(b);
         }
-        list.AddChild(Ui.Row(Ui.Button("BACK", Title, 200)));
+        list.AddChild(Ui.Row(Ui.Button("CHANGE TEAM", () => FighterSelect(Arcade, Arcade), 280), Ui.Button("BACK", Title, 200)));
     }
 
     void BossRush()
@@ -176,7 +165,7 @@ public partial class Main : Node
         var v = Body("BOSS RUSH");
         foreach (var e in Encounters.BossRush)
             v.AddChild(Ui.Row(Ui.Button($"{e.Title}  -  {Arenas.All[e.Arena].Name}", () => Start(Mode.BossRush, e, e.Arena), 620)));
-        v.AddChild(Ui.Row(Ui.Button("BACK", Title, 200)));
+        v.AddChild(Ui.Row(Ui.Button("CHANGE TEAM", () => FighterSelect(BossRush, BossRush), 280), Ui.Button("BACK", Title, 200)));
     }
 
     public const string Manual =
@@ -196,7 +185,7 @@ public partial class Main : Node
     {
         var v = Body("TRAINING");
         v.AddChild(Ui.Label(Manual, 21, Colors.White, true));
-        v.AddChild(Ui.Row(Ui.Button("ENTER TRAINING", () => Start(Mode.Training, null, Save.Data.Arena), 340), Ui.Button("BACK", Title, 200)));
+        v.AddChild(Ui.Row(Ui.Button("ENTER TRAINING", () => FighterSelect(() => StageSelect(() => Start(Mode.Training, null, Save.Data.Arena)), Title), 340), Ui.Button("BACK", Title, 200)));
     }
 
     void Settings(bool inBattle)
@@ -250,7 +239,26 @@ public partial class Main : Node
         screen.AddChild(box);
     }
 
-    void ApplyQuality() => GetViewport().Scaling3DScale = new[] { .65f, .85f, 1f }[Save.Data.Quality];
+    static float TopScale => new[] { .6f, .75f, .9f }[Save.Data.Quality];
+    void ApplyQuality() => GetViewport().Scaling3DScale = scale = TopScale;
+
+    float scale = .75f, sampleTime;
+    int sampleFrames;
+    ulong sampleStart;
+
+    /// Dynamic resolution: gives up sharpness before it gives up frame rate.
+    public override void _Process(double delta)
+    {
+        if (battle == null || screen != null) { sampleFrames = 0; return; }
+        ulong now = Time.GetTicksMsec();
+        if (sampleFrames++ == 0) { sampleStart = now; return; }
+        if (now - sampleStart < 1500) return;
+        float fps = (sampleFrames - 1) * 1000f / (now - sampleStart);
+        sampleFrames = 0;
+        float next = fps < 48 ? scale - .1f : fps > 57 ? scale + .05f : scale;
+        next = Mathf.Clamp(next, .45f, TopScale);
+        if (!Mathf.IsEqualApprox(next, scale)) GetViewport().Scaling3DScale = scale = next;
+    }
 
     public void Start(Mode mode, Encounter encounter, int arena)
     {

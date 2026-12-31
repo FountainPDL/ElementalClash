@@ -79,7 +79,7 @@ void fragment() {
     {
         var m = new ShaderMaterial { Shader = floorShader };
         m.SetShaderParameter("a", a); m.SetShaderParameter("b", b); m.SetShaderParameter("style", Def.Floor);
-        m.SetShaderParameter("noise", noiseTex); m.SetShaderParameter("bump", bumpTex);
+        m.SetShaderParameter("noise", noiseTex);
         return m;
     }
 
@@ -388,7 +388,7 @@ void fragment() {
     void Clutter()
     {
         int q = Save.Data.Quality;
-        float dense = q == 0 ? .35f : q == 1 ? .7f : 1;
+        float dense = q == 0 ? .2f : q == 1 ? .45f : 1;
         var stone = C(Def.FloorA).Darkened(.25f);
         var pebble = new BoxMesh { Size = new Vector3(.22f, .1f, .17f) };
         Scatter(pebble, Rig.Mat(stone, .95f), (int)(260 * dense), 2, 20.3f, .02f, .4f, 1.3f, true);
@@ -510,6 +510,13 @@ void fragment() {
     {
         var skip = new HashSet<Node>(keep);
         foreach (var m in moving) skip.Add(m.node);
+        Merge(this, skip, true);
+        // Moving and breakable groups are merged within themselves so they still move or vanish as one.
+        foreach (var node in skip) if (node is Node3D n) Merge(n, new HashSet<Node>(), false);
+    }
+
+    static void Merge(Node3D root, HashSet<Node> skip, bool sectors)
+    {
         var groups = new Dictionary<(Material, int), List<(MeshInstance3D node, Transform3D at)>>();
         void Walk(Node node, Transform3D xf)
         {
@@ -521,7 +528,7 @@ void fragment() {
                 {
                     // Four sectors so off-screen parts of the set can still be culled.
                     var o = at.Origin;
-                    int sector = (o.X >= 0 ? 1 : 0) + (o.Z >= 0 ? 2 : 0);
+                    int sector = sectors ? (o.X >= 0 ? 1 : 0) + (o.Z >= 0 ? 2 : 0) : 0;
                     var key = ((Material)mat, sector);
                     if (!groups.TryGetValue(key, out var list)) groups[key] = list = new();
                     list.Add((mi, at));
@@ -529,13 +536,13 @@ void fragment() {
                 Walk(child, at);
             }
         }
-        Walk(this, Transform3D.Identity);
+        Walk(root, Transform3D.Identity);
         foreach (var ((mat, _), list) in groups)
         {
             var st = new SurfaceTool();
             foreach (var (node, at) in list)
                 for (int s = 0; s < node.Mesh.GetSurfaceCount(); s++) st.AppendFrom(node.Mesh, s, at);
-            AddChild(new MeshInstance3D { Mesh = st.Commit(), MaterialOverride = mat });
+            root.AddChild(new MeshInstance3D { Mesh = st.Commit(), MaterialOverride = mat });
             foreach (var (node, _) in list)
             {
                 if (node.GetChildCount() == 0) node.QueueFree(); else node.Mesh = null;

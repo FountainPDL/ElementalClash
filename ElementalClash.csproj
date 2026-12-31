@@ -4,4 +4,8 @@
     <EnableDynamicLoading>true</EnableDynamicLoading>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
+  <ItemGroup>
+    <!-- The save file is read by reflection, so release trimming must leave the game assembly whole. -->
+    <TrimmerRootAssembly Include="$(AssemblyName)" />
+  </ItemGroup>
 </Project>

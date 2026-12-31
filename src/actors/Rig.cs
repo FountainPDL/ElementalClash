@@ -9,9 +9,9 @@ public partial class Rig : Node3D
 {
     const string ToonCode = @"
 shader_type spatial;
-render_mode cull_disabled, diffuse_toon, specular_toon;
+render_mode cull_disabled, ambient_light_disabled;
 uniform vec3 rim : source_color; uniform float shade = 1.0; uniform float emit = 0.1;
-uniform float rim_power = 0.6; uniform float rough = 0.8; uniform float metal = 0.0;
+uniform float rim_power = 0.6; uniform float gloss = 0.0;
 void vertex() {
     float w = UV.x;
     VERTEX.x += sin(TIME * 7.0 + VERTEX.y * 11.0) * 0.03 * w;
@@ -19,9 +19,16 @@ void vertex() {
 }
 void fragment() {
     vec3 c = COLOR.rgb * shade;
-    float f = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0), 2.5);
-    ALBEDO = c; ROUGHNESS = rough; METALLIC = metal;
-    EMISSION = c * emit + rim * f * rim_power;
+    float f = smoothstep(0.55, 0.78, 1.0 - clamp(abs(dot(NORMAL, VIEW)), 0.0, 1.0));
+    ALBEDO = c;
+    // Flat cel base (no ambient) plus a crisp edge light: the anime look, and cheap.
+    EMISSION = c * (0.38 + emit) + rim * f * rim_power;
+}
+void light() {
+    float band = smoothstep(-0.03, 0.09, dot(NORMAL, LIGHT)) * step(0.5, ATTENUATION);
+    DIFFUSE_LIGHT += LIGHT_COLOR * band * 0.22;
+    float spec = smoothstep(0.5, 0.62, pow(max(dot(NORMAL, normalize(LIGHT + VIEW)), 0.0), 24.0));
+    SPECULAR_LIGHT += LIGHT_COLOR * spec * gloss * band;
 }";
 
     const string GlowCode = @"
@@ -43,7 +50,7 @@ void fragment() {
 shader_type spatial;
 render_mode cull_front, unshaded;
 uniform vec3 rim : source_color;
-void vertex() { VERTEX += NORMAL * 0.017; }
+void vertex() { VERTEX += NORMAL * 0.011; }
 void fragment() { ALBEDO = rim; }";
 
     static Shader toon, glow, outline;
@@ -54,9 +61,12 @@ void fragment() { ALBEDO = rim; }";
     /// Simple PBR material for arena props.
     public static StandardMaterial3D Mat(Color c, float rough = .7f, float metal = 0, float glowEnergy = 0)
     {
-        string key = $"{c.ToHtml()}{rough}{metal}{glowEnergy}";
+        string key = $"{c.ToHtml()}{rough}{metal}{glowEnergy}{Save.Data.Quality}";
         if (plain.TryGetValue(key, out var m)) return m;
-        m = new StandardMaterial3D { AlbedoColor = c, Roughness = rough, Metallic = metal, RimEnabled = true, Rim = .5f, RimTint = .6f };
+        // Per-vertex lighting on lower tiers: props are flat colours, so it looks alike and costs far less.
+        bool fine = Save.Data.Quality > 1;
+        m = new StandardMaterial3D { AlbedoColor = c, Roughness = rough, Metallic = metal, RimEnabled = fine, Rim = .5f, RimTint = .6f,
+            ShadingMode = fine ? BaseMaterial3D.ShadingModeEnum.PerPixel : BaseMaterial3D.ShadingModeEnum.PerVertex };
         if (glowEnergy > 0) { m.EmissionEnabled = true; m.Emission = c; m.EmissionEnergyMultiplier = glowEnergy; }
         return plain[key] = m;
     }
@@ -73,10 +83,9 @@ void fragment() { ALBEDO = rim; }";
         if (kind != "glow")
         {
             m.SetShaderParameter("rim", rim);
-            m.SetShaderParameter("emit", kind == "cloth" ? .16f : 0f);
-            m.SetShaderParameter("rim_power", kind == "body" ? 1.1f : .45f);
-            m.SetShaderParameter("rough", kind == "metal" ? .3f : .8f);
-            m.SetShaderParameter("metal", kind == "metal" ? .55f : 0f);
+            m.SetShaderParameter("emit", kind == "cloth" ? .2f : kind == "metal" ? .08f : 0f);
+            m.SetShaderParameter("rim_power", kind == "body" ? .75f : .25f);
+            m.SetShaderParameter("gloss", kind == "metal" ? .2f : 0f);
             // Coloured edge light around black bodies keeps silhouettes readable on any arena.
             if (Save.Data.Quality > 0 && kind == "body")
             {
@@ -121,7 +130,26 @@ void fragment() { ALBEDO = rim; }";
         r.anim.Advance(GD.Randf() * 2);
         r.current = "idle";
         if (particles) r.AddChild(r.aura = Particles(model, rim, false));
+        // Real shadows are a High-only luxury; other tiers get a soft disc underfoot.
+        if (Save.Data.Quality < 2) r.AddChild(r.blob = Blob());
         return r;
+    }
+
+    static StandardMaterial3D blobMaterial;
+    MeshInstance3D blob;
+
+    static MeshInstance3D Blob()
+    {
+        if (blobMaterial == null)
+        {
+            var fade = new Gradient { Offsets = new[] { 0f, .55f, 1f }, Colors = new[] { new Color(0, 0, 0, .55f), new Color(0, 0, 0, .35f), new Color(0, 0, 0, 0) } };
+            blobMaterial = new StandardMaterial3D
+            {
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                AlbedoTexture = new GradientTexture2D { Gradient = fade, Width = 64, Height = 64, Fill = GradientTexture2D.FillEnum.Radial, FillFrom = new Vector2(.5f, .5f), FillTo = new Vector2(1, .5f) },
+            };
+        }
+        return new MeshInstance3D { Mesh = new PlaneMesh { Size = new Vector2(1.3f, 1.3f) }, MaterialOverride = blobMaterial, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
     }
 
     static CpuParticles3D Particles(string model, Color c, bool awakened)
@@ -204,6 +232,8 @@ void fragment() { ALBEDO = rim; }";
     public void Animate(float dt, float speed, bool airborne, bool dodging, bool charging, bool blocking = false)
     {
         cast -= dt; hurt -= dt;
+        // The disc stays on the floor while its owner jumps.
+        if (blob != null && IsInsideTree()) blob.GlobalPosition = new Vector3(GlobalPosition.X, .04f, GlobalPosition.Z);
         if (dodging) { attackT = 0; perfT = 0; Loop("dodge", 1, dt, .05); }
         else if (perfT > 0)
         {

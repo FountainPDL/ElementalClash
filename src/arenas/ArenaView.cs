@@ -11,42 +11,44 @@ public partial class ArenaView : Node3D
 
     const string FloorCode = @"
 shader_type spatial;
+render_mode specular_disabled;
 uniform vec3 a : source_color; uniform vec3 b : source_color;
-uniform int style; uniform sampler2D noise : repeat_enable; uniform sampler2D bump : hint_normal, repeat_enable;
+uniform int style; uniform sampler2D noise : repeat_enable;
 varying vec3 w;
 void vertex() { w = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
+    // Three texture reads per pixel: the floor covers most of the screen on a phone.
     vec2 p = w.xz;
     float n = texture(noise, p * 0.045).r;
     float fine = texture(noise, p * 0.19).r;
-    vec3 c = a * (0.75 + 0.5 * n);
-    float rough = 0.85; float metal = 0.0; vec3 glow = vec3(0.0);
-    float rings = smoothstep(0.06, 0.0, abs(length(p) - 7.0)) + smoothstep(0.1, 0.0, abs(length(p) - 19.2));
-    if (style == 0) { vec2 t = abs(fract(p / 3.0) - 0.5); float g = smoothstep(0.47, 0.5, max(t.x, t.y)); c = mix(c, b, g); c *= 0.9 + 0.2 * fine; }
-    else if (style == 1) { float crack = smoothstep(0.045, 0.0, abs(n - 0.5)); c = a * (0.6 + 0.8 * fine); glow = b * crack * (1.1 + 0.5 * sin(TIME * 2.0 + n * 20.0)); }
-    else if (style == 2) { float dune = sin(p.x * 1.3 + n * 9.0) * 0.5 + 0.5; c = mix(a, b, dune * 0.45 + fine * 0.3); rough = 0.95; }
-    else if (style == 3) { c = mix(a, b, smoothstep(0.45, 0.65, n)); rough = mix(0.8, 0.12, smoothstep(0.45, 0.65, n)); }
-    else if (style == 4) { vec2 t = abs(fract(p / 4.0) - 0.5); float g = smoothstep(0.46, 0.5, max(t.x, t.y)); c = mix(a * (0.8 + 0.4 * fine), b, g); metal = 0.65; rough = 0.35 + 0.35 * n; }
-    else if (style == 5) { c = mix(a, b.g > 0.7 ? a * 1.7 : b, smoothstep(0.35, 0.7, n)) * (0.8 + 0.4 * fine); glow = b * step(0.8, fine) * step(0.5, b.g - b.r) * 0.9; rough = 0.9; }
-    else if (style == 6) { float f = smoothstep(0.03, 0.0, abs(fine - 0.5)); c = mix(a, b, f * 0.7); glow = b * f * 0.4; rough = 0.15; metal = 0.3; }
-    else if (style == 7) { vec2 t = abs(fract(p / 5.0) - 0.5); float g = smoothstep(0.485, 0.5, max(t.x, t.y)); c = a * (0.7 + 0.5 * n); glow = b * g * (0.7 + 0.4 * sin(TIME * 1.5 - length(p) * 0.4)); rough = 0.3; }
-    else { float plank = step(0.95, fract(p.x / 1.1)); c = mix(a * (0.8 + 0.35 * texture(noise, vec2(p.x * 0.3, p.y * 0.02)).r), b, plank); rough = 0.7; }
-    // Worn patches, hairline cracks and a carved crest at the centre.
     float wear = texture(noise, p * 0.021 + vec2(0.37, 0.11)).r;
+    vec3 c = a * (0.75 + 0.5 * n);
+    float rough = 0.9; vec3 glow = vec3(0.0);
+    if (style == 0) { vec2 t = abs(fract(p / 3.0) - 0.5); c = mix(c, b, step(0.48, max(t.x, t.y))); c *= 0.9 + 0.2 * fine; }
+    else if (style == 1) { float crack = smoothstep(0.045, 0.0, abs(n - 0.5)); c = a * (0.6 + 0.8 * fine); glow = b * crack * 1.3; }
+    else if (style == 2) { float dune = sin(p.x * 1.3 + n * 9.0) * 0.5 + 0.5; c = mix(a, b, dune * 0.45 + fine * 0.3); }
+    else if (style == 3) { c = mix(a, b, smoothstep(0.45, 0.65, n)); }
+    else if (style == 4) { vec2 t = abs(fract(p / 4.0) - 0.5); c = mix(a * (0.8 + 0.4 * fine), b, step(0.48, max(t.x, t.y))); }
+    else if (style == 5) { c = mix(a, b.g > 0.7 ? a * 1.7 : b, smoothstep(0.35, 0.7, n)) * (0.8 + 0.4 * fine); glow = b * step(0.8, fine) * step(0.5, b.g - b.r) * 0.9; }
+    else if (style == 6) { float f = smoothstep(0.03, 0.0, abs(fine - 0.5)); c = mix(a, b, f * 0.7); glow = b * f * 0.4; }
+    else if (style == 7) { vec2 t = abs(fract(p / 5.0) - 0.5); c = a * (0.7 + 0.5 * n); glow = b * step(0.49, max(t.x, t.y)) * 0.8; }
+    else { float plank = step(0.95, fract(p.x / 1.1)); c = mix(a * (0.8 + 0.35 * fine), b, plank); }
     c *= 0.72 + 0.56 * smoothstep(0.3, 0.7, wear);
-    float crackle = smoothstep(0.018, 0.0, abs(texture(noise, p * 0.085 + vec2(0.6, 0.3)).r - 0.5)) * smoothstep(0.45, 0.6, wear);
-    c *= 1.0 - 0.45 * crackle;
-    float r = length(p); float ang = atan(p.y, p.x);
-    float crest = smoothstep(0.09, 0.0, abs(r - 4.6)) + smoothstep(0.05, 0.0, abs(r - 4.1)) + smoothstep(0.05, 0.0, abs(r - 1.3));
-    crest += step(1.3, r) * step(r, 4.1) * smoothstep(0.035, 0.0, abs(sin(ang * 4.0)) * r / 4.0);
-    crest += step(4.15, r) * step(r, 4.55) * step(0.55, fract(ang * 24.0 / 6.28318)) * step(fract(ang * 24.0 / 6.28318), 0.8);
-    crest += smoothstep(0.07, 0.0, abs(r - (2.7 + 0.7 * cos(ang * 8.0))));
-    c = mix(c, b * 1.3, clamp(crest, 0.0, 1.0) * 0.55);
-    glow += b * clamp(crest, 0.0, 1.0) * 0.12;
+    float r = length(p);
+    if (r < 5.6) {
+        // Carved crest, only worked out for pixels that can show it.
+        float ang = atan(p.y, p.x);
+        float crest = step(abs(r - 4.6), 0.07) + step(abs(r - 4.1), 0.04) + step(abs(r - 1.3), 0.04);
+        crest += step(1.3, r) * step(r, 4.1) * step(abs(sin(ang * 4.0)) * r, 0.08);
+        crest += step(abs(r - (2.7 + 0.7 * cos(ang * 8.0))), 0.05);
+        float amount = clamp(crest, 0.0, 1.0);
+        c = mix(c, b * 1.3, amount * 0.55);
+        glow += b * amount * 0.12;
+    }
+    float rings = step(abs(r - 7.0), 0.05) + step(abs(r - 19.2), 0.08);
     if (r < 21.6) c *= mix(1.0, 0.7, smoothstep(17.0, 21.4, r));
     ALBEDO = mix(c, b * 1.4, rings * 0.5);
-    ROUGHNESS = rough; METALLIC = metal; EMISSION = glow;
-    NORMAL_MAP = texture(bump, p * 0.12).rgb; NORMAL_MAP_DEPTH = style == 3 || style == 6 ? 0.25 : 0.7;
+    ROUGHNESS = rough; EMISSION = glow;
 }";
 
     const string FluidCode = @"
@@ -80,21 +82,20 @@ void sky() {
     float h = clamp(EYEDIR.y, 0.0, 1.0);
     vec3 c = mix(low, top, pow(h, 0.45));
     vec2 uv = EYEDIR.xz / (abs(EYEDIR.y) + 0.25);
-    float cl = texture(noise, uv * 0.14 + vec2(TIME * 0.004, 0.0)).r * texture(noise, uv * 0.37 - vec2(0.0, TIME * 0.006)).r;
+    float cl = texture(noise, uv * 0.14).r * texture(noise, uv * 0.37).r;
     c = mix(c, low * 1.5 + 0.08, smoothstep(0.22, 0.5, cl) * smoothstep(-0.02, 0.2, EYEDIR.y) * 0.75);
     float s = texture(noise, uv * 2.7).r * texture(noise, uv.yx * 4.1).r;
     c += vec3(smoothstep(0.62, 0.75, s)) * stars;
     COLOR = c;
 }";
 
-    static NoiseTexture2D noiseTex, bumpTex;
+    static NoiseTexture2D noiseTex;
     static Shader floorShader, fluidShader, skyShader;
 
     static void Shared()
     {
         if (noiseTex != null) return;
         noiseTex = new NoiseTexture2D { Width = 256, Height = 256, Seamless = true, Noise = new FastNoiseLite { Frequency = .02f, FractalOctaves = 4 } };
-        bumpTex = new NoiseTexture2D { Width = 256, Height = 256, Seamless = true, AsNormalMap = true, BumpStrength = 6, Noise = new FastNoiseLite { Seed = 4, Frequency = .03f, FractalOctaves = 4 } };
         floorShader = new Shader { Code = FloorCode };
         fluidShader = new Shader { Code = FluidCode };
         skyShader = new Shader { Code = SkyCode };
@@ -120,19 +121,18 @@ void sky() {
         var env = new Godot.Environment
         {
             BackgroundMode = Godot.Environment.BGMode.Sky, Sky = new Sky { SkyMaterial = sky, RadianceSize = Sky.RadianceSizeEnum.Size64 },
-            AmbientLightSource = Godot.Environment.AmbientSource.Color, AmbientLightColor = C(Def.Ambient), AmbientLightEnergy = pale ? .38f : .55f,
+            AmbientLightSource = Godot.Environment.AmbientSource.Color, AmbientLightColor = C(Def.Ambient), AmbientLightEnergy = pale ? .46f : .66f, ReflectedLightSource = Godot.Environment.ReflectionSource.Disabled,
             TonemapMode = Godot.Environment.ToneMapper.Filmic, TonemapExposure = pale ? .66f : .85f, TonemapWhite = 1.6f,
             FogEnabled = true, FogLightColor = C(Def.Fog), FogDensity = Def.FogDensity * .34f, FogSkyAffect = .15f,
-            GlowEnabled = q > 0, GlowIntensity = .4f, GlowBloom = 0f, GlowHdrThreshold = 1.1f,
-            AdjustmentEnabled = q > 0, AdjustmentContrast = pale ? 1.18f : 1.1f, AdjustmentSaturation = 1.1f,
+            GlowEnabled = q > 1, GlowIntensity = .4f, GlowBloom = 0f, GlowHdrThreshold = 1.1f,
+            AdjustmentEnabled = q > 1, AdjustmentContrast = pale ? 1.18f : 1.1f, AdjustmentSaturation = 1.1f,
         };
         AddChild(new WorldEnvironment { Environment = env });
         AddChild(new DirectionalLight3D
         {
             RotationDegrees = new Vector3(Def.SunPitch, 35, 0), LightColor = C(Def.Sun), LightEnergy = Def.SunEnergy * (pale ? .58f : .72f),
-            ShadowEnabled = q > 0, DirectionalShadowMaxDistance = q > 1 ? 55 : 32, DirectionalShadowMode = DirectionalLight3D.ShadowMode.Orthogonal,
+            ShadowEnabled = q > 1, DirectionalShadowMaxDistance = 40, DirectionalShadowMode = DirectionalLight3D.ShadowMode.Orthogonal,
         });
-        AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-20, 215, 0), LightColor = C(Def.Accent), LightEnergy = .25f });
 
         // Combat plane: flat and predictable.
         var floor = new ShaderMaterial { Shader = floorShader };
@@ -140,7 +140,6 @@ void sky() {
         floor.SetShaderParameter("b", C(Def.FloorB));
         floor.SetShaderParameter("style", Def.Floor);
         floor.SetShaderParameter("noise", noiseTex);
-        floor.SetShaderParameter("bump", bumpTex);
         var body = new StaticBody3D { CollisionLayer = 1 };
         body.AddChild(new CollisionShape3D { Shape = new BoxShape3D { Size = new Vector3(60, 2, 60) }, Position = new Vector3(0, -1, 0) });
         AddChild(body);
@@ -168,14 +167,14 @@ void sky() {
 
     static BoxMesh Box(float x, float y, float z) => new() { Size = new Vector3(x, y, z) };
     static CylinderMesh Cyl(float top, float bottom, float h, int seg = 10) => new() { TopRadius = top, BottomRadius = bottom, Height = h, RadialSegments = seg, Rings = 1 };
-    static TorusMesh Torus(float inner, float outer) => new() { InnerRadius = inner, OuterRadius = outer, Rings = 40, RingSegments = 8 };
-    static SphereMesh Ball(float r) => new() { Radius = r, Height = r * 2, RadialSegments = 16, Rings = 9 };
+    static TorusMesh Torus(float inner, float outer) => new() { InnerRadius = inner, OuterRadius = outer, Rings = 20, RingSegments = 6 };
+    static SphereMesh Ball(float r) => new() { Radius = r, Height = r * 2, RadialSegments = 10, Rings = 5 };
 
     /// Noise-eroded rock column.
     ArrayMesh Crag(float radius, float height)
     {
         var noise = new FastNoiseLite { Seed = rng.Next(), Frequency = .45f };
-        const int Seg = 10, Rows = 6;
+        const int Seg = 8, Rows = 4;
         var st = new SurfaceTool();
         st.Begin(Mesh.PrimitiveType.Triangles);
         Vector3 P(int i, int j)
@@ -217,7 +216,7 @@ void sky() {
         m.SetShaderParameter("a", C(a)); m.SetShaderParameter("b", C(b));
         m.SetShaderParameter("glow", glow); m.SetShaderParameter("speed", speed); m.SetShaderParameter("alpha", alpha);
         m.SetShaderParameter("noise", noiseTex);
-        Add(new PlaneMesh { Size = new Vector2(160, 160), SubdivideWidth = 48, SubdivideDepth = 48 }, m, new Vector3(0, y, 0));
+        Add(new PlaneMesh { Size = new Vector2(160, 160), SubdivideWidth = 24, SubdivideDepth = 24 }, m, new Vector3(0, y, 0));
     }
 
     void Float(Node3D n, float spin, float bob) => moving.Add((n, spin, bob, n.Position));
