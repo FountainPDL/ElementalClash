@@ -11,6 +11,7 @@ public partial class Enemy : Actor
     public float ShieldHp, ShieldMax;
     public bool ChargingUltimate;
     Rig rig;
+    string model = "";
     State state = State.Spawn;
     float t = .8f, cooldown, speed = 3, range = 2, power = 1, strafeDir = 1, dodgeCd, ultimateCd = 9;
     int pattern;
@@ -18,8 +19,7 @@ public partial class Enemy : Actor
     public static Enemy Create(Battle b, Foe kind, float scale)
     {
         var e = new Enemy { B = b, Kind = kind, power = .75f + scale * .25f };
-        var els = new[] { Element.Fire, Element.Water, Element.Lightning, Element.Ice, Element.Nature, Element.Earth, Element.Wind, Element.Light, Element.Darkness, Element.Metal };
-        Element pick = els[GD.Randi() % 10];
+        var pick = (Element)(GD.Randi() % Fighters.All.Length);
         void Set(string title, Element el, float hp, float spd, float rng, float poise, float weight) { e.Title = title; e.Element = el; e.MaxHp = hp * scale; e.speed = spd; e.range = rng; e.PoiseMax = poise; e.Weight = weight; }
         switch (kind)
         {
@@ -41,32 +41,19 @@ public partial class Enemy : Actor
 
     public override void _Ready()
     {
-        var color = Fighters.Of(Element).Color.Lerp(new Color("4a4458"), .55f);
-        var dark = new Color("1c1824");
-        float bulk = 1, size = 1;
-        var weapon = Weapon.Gauntlets; var head = Head.Bare; bool cape = false, armour = false;
-        switch (Kind)
-        {
-            case Foe.Elementless: color = new Color("6a6480"); weapon = Weapon.Sword; head = Head.Horns; size = .95f; break;
-            case Foe.Caster: weapon = Weapon.Staff; head = Head.Hood; cape = true; break;
-            case Foe.Bulwark: weapon = Weapon.Hammer; head = Head.Helm; bulk = 1.4f; armour = true; size = 1.15f; break;
-            case Foe.Flanker: weapon = Weapon.Daggers; head = Head.Spiky; bulk = .75f; break;
-            case Foe.Warden: weapon = Weapon.Trident; head = Head.Horns; cape = true; size = 1.15f; break;
-            case Foe.Wisp: weapon = Weapon.Fans; head = Head.Crest; size = .7f; break;
-            case Foe.Elite: weapon = Weapon.Greatblade; head = Head.Helm; bulk = 1.3f; armour = true; size = 1.35f; cape = true; break;
-            case Foe.Clone:
-                var def = Fighters.Of(Element);
-                color = def.Color.Darkened(.55f); dark = new Color("0c0612"); weapon = def.Weapon; bulk = def.Bulk; head = Head.Horns; cape = true; break;
-            case Foe.Titan: color = new Color("8a6c48"); dark = new Color("3a3028"); weapon = Weapon.Hammer; head = Head.Horns; bulk = 1.6f; size = 3f; armour = true; break;
-            case Foe.Catalyst: color = new Color("e8e0ff"); dark = new Color("20103a"); weapon = Weapon.Scythe; head = Head.Crest; cape = true; size = 2.2f; break;
-            case Foe.Dummy: color = new Color("a88a60"); break;
-        }
+        var element = Fighters.Of(Element).Color;
+        float size = Kind switch { Foe.Elementless => .95f, Foe.Bulwark => 1.15f, Foe.Warden => 1.15f, Foe.Wisp => .7f, Foe.Elite => 1.35f, Foe.Titan => 3f, Foe.Catalyst => 2.2f, _ => 1f };
+        float bulk = Kind switch { Foe.Bulwark => 1.4f, Foe.Flanker => .85f, Foe.Elite => 1.3f, Foe.Titan => 1.6f, _ => 1f };
+        if (Kind == Foe.Clone) bulk = Fighters.Of(Element).Bulk;
         Scale3 = size;
         Collider(.45f * bulk * size, 1.85f * size);
-        rig = Rig.Build(color, dark, weapon, head, bulk, 1, cape, armour);
+        // A corrupted echo is the fighter's own model, darkened.
+        model = Kind == Foe.Clone ? Element.ToString().ToLowerInvariant() : Kind.ToString().ToLowerInvariant();
+        var rim = Kind is Foe.Elementless ? new Color("8a7ab0") : Kind is Foe.Dummy ? new Color("c8a860") : element;
+        rig = Rig.Build(model, rim, Kind == Foe.Clone ? .45f : 1f, Boss || Kind is Foe.Wisp or Foe.Elite);
         rig.Scale = Vector3.One * size;
         AddChild(rig);
-        if (Kind is Foe.Clone or Foe.Catalyst) rig.Aura(Fighters.Of(Element).Color);
+        if (Kind is Foe.Clone or Foe.Catalyst) rig.Aura(element, model);
         cooldown = 1 + GD.Randf();
     }
 
@@ -90,6 +77,7 @@ public partial class Enemy : Actor
     protected override void Hurt(in Dmg d, float amount)
     {
         rig.Flash();
+        if (d.Heavy && !Boss) rig.Hurt();
         if (!Boss && Kind is not (Foe.Elite or Foe.Bulwark) && state == State.Windup && d.Poise >= 20) { state = State.Recover; t = .5f; rig.CancelAttack(); }
     }
 
@@ -171,7 +159,7 @@ public partial class Enemy : Actor
         B.Camera.Orbit(Position, 1.4f);
         B.Camera.Kick(.8f);
         Audio.Play("awaken", .7f);
-        rig.Aura(Fighters.Of(Element).Color);
+        rig.Aura(Fighters.Of(Element).Color, model);
         if (Kind == Foe.Catalyst) { B.Spawn(Foe.Wisp, Position + new Vector3(5, 0, 0), 1); B.Spawn(Foe.Wisp, Position - new Vector3(5, 0, 0), 1); }
     }
 
@@ -289,8 +277,8 @@ public partial class Enemy : Actor
     void CatalystAttack(Vector3 here, Vector3 dir, Vector3 target)
     {
         // The Catalyst cycles through elements, so the right counter keeps changing.
-        Element = (Element)((pattern * 3 + Phase) % 10);
-        rig.Aura(Fighters.Of(Element).Color);
+        Element = (Element)((pattern * 3 + Phase) % Fighters.All.Length);
+        rig.Aura(Fighters.Of(Element).Color, model);
         if (ultimateCd <= 0 && Phase > 1) { Ultimate(2.2f); return; }
         switch (pattern++ % (Phase > 2 ? 5 : 4))
         {

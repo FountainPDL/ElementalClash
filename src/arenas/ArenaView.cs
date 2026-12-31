@@ -410,7 +410,7 @@ void sky() {
         {
             Amount = new[] { 40, 110, 220 }[Save.Data.Quality], Lifetime = 7, Preprocess = 7, Position = new Vector3(0, 5, 0),
             EmissionShape = CpuParticles3D.EmissionShapeEnum.Box, EmissionBoxExtents = new Vector3(22, 5, 22),
-            Mesh = new BoxMesh { Size = Vector3.One * size }, MaterialOverride = Vfx.Glow(new Color(C(color), .75f)),
+            Mesh = new SphereMesh { Radius = size * .35f, Height = size * .9f, RadialSegments = 4, Rings = 1 }, MaterialOverride = Vfx.Glow(new Color(C(color), .5f)),
             Direction = Vector3.Up, Spread = 180, InitialVelocityMin = 0, InitialVelocityMax = speed, Gravity = gravity,
         });
     }

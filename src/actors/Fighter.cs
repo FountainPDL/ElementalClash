@@ -24,17 +24,13 @@ public partial class Fighter : Actor
         AddChild(Rig = MakeRig());
     }
 
+    string Model => Def.Element.ToString().ToLowerInvariant();
+
     public Rig MakeRig()
     {
-        var head = Def.Element switch
-        {
-            Element.Fire => Head.Spiky, Element.Water => Head.Flowing, Element.Lightning => Head.Spiky, Element.Ice => Head.Crest,
-            Element.Nature => Head.Hood, Element.Earth => Head.Bare, Element.Wind => Head.Flowing, Element.Light => Head.Crest,
-            Element.Darkness => Head.Horns, _ => Head.Helm,
-        };
-        bool armour = Def.Element is Element.Metal or Element.Earth;
-        bool cape = Def.Element is Element.Fire or Element.Ice or Element.Light or Element.Darkness or Element.Water;
-        return Rig.Build(Def.Color, Def.Trim, Def.Weapon, head, Def.Bulk, Def.Height, cape, armour);
+        var rig = Rig.Build(Model, Def.Color);
+        rig.Scale = Vector3.One * Def.Height;
+        return rig;
     }
 
     public void Bench(bool benched)
@@ -98,6 +94,7 @@ public partial class Fighter : Actor
     protected override void Hurt(in Dmg d, float amount)
     {
         Audio.Play("hurt");
+        if (d.Heavy) Rig.Hurt();
         Awaken = Mathf.Min(100, Awaken + amount * .5f);
         Invulnerable = .25f;
         bool armoured = Def.Bulk > 1.2f || Awakened;
@@ -187,6 +184,7 @@ public partial class Fighter : Actor
                 case Element.Earth when heavy: B.Vfx.Shockwave(Position, 5, c); B.Area(Position, 5, new Dmg { Amount = 14, Element = Def.Element, From = Position, Knock = 6, NoReact = true }, true); break;
                 case Element.Light when heavy: B.Shoot(Center, Facing, 22, .7f, new Dmg { Amount = 18 * Power, Element = Def.Element, Source = this }, true, true); break;
                 case Element.Metal: B.Pull(Position + Facing * 2, 5, true, 6); break;
+                case Element.Void: B.Pull(Position + Facing * 2.5f, 7, true, 8); break;
             }
     }
 
@@ -233,7 +231,7 @@ public partial class Fighter : Actor
         Awaken = 0; AwakenTime = 14;
         Stun = Frozen = Rooted = 0;
         Invulnerable = 1;
-        Rig.Aura(Def.Color);
+        Rig.Aura(Def.Color, Model);
         B.CutIn = Def.Awaken.ToUpper(); B.CutInColor = Def.Color; B.CutInTime = 1.2f;
         B.Vfx.Pillar(Position, 1.6f, 7, Def.Color, .8f);
         B.Vfx.Shockwave(Position, 6, Def.Color);
@@ -350,6 +348,12 @@ public partial class Fighter : Actor
                 B.Hazard(at, 3, 1.6f, Make(5, 4, 0) with { Slow = 1.5f, NoReact = true }, true, .4f);
                 B.After(.8f, () => { B.Vfx.Burst(Vfx.Ball, at + Vector3.Up, c, .3f, 3.6f, .35f); B.Area(at, 3.6f, Make(42, 30) with { From = at, Heavy = true }, true); });
                 break;
+            case Element.Void:
+                // A singularity drags foes in, then collapses.
+                B.Vfx.Burst(Vfx.Ball, at + Vector3.Up, new Color(.08f, 0, .15f, .95f), .5f, 1.6f, 1f);
+                B.AddZone(at, 6, 1f, .2f, z => { B.Vfx.Shockwave(z.At, 2.5f, c); B.Pull(z.At, 8, true, 12); });
+                B.After(1f, () => { B.Vfx.Burst(Vfx.Ball, at + Vector3.Up, c, .3f, 4.2f, .35f); B.Area(at, 4, Make(50, 45, 9) with { From = at, Heavy = true }, true); B.Camera.Kick(.3f); });
+                break;
             case Element.Metal:
                 var front = Position + Facing * 2.2f;
                 B.Pull(front, 10, true, 16);
@@ -442,6 +446,16 @@ public partial class Fighter : Actor
                 B.Pull(at, 14, true, 18);
                 B.Vfx.Burst(Vfx.Ball, at + Vector3.Up * 2, new Color(.05f, 0, .1f, .9f), 7, .5f, .5f);
                 B.After(.5f, () => { B.Vfx.Burst(Vfx.Ball, at + Vector3.Up, c, .5f, 8, .45f); B.Vfx.Shockwave(at, 9, c); B.Area(at, 8, big with { Amount = big.Amount * 1.15f, From = at, Slow = 4 }, true); B.Camera.Kick(.6f); });
+                break;
+            case Element.Void:
+                B.Vfx.Burst(Vfx.Ball, at + Vector3.Up * 2, new Color(.02f, 0, .05f, .95f), 1, 4.5f, 1.3f);
+                B.AddZone(at, 12, 1.4f, .2f, z =>
+                {
+                    B.Vfx.Shockwave(z.At, 9, c);
+                    B.Pull(z.At, 16, true, 14);
+                    B.Area(z.At, 5, Make(big.Amount / 14, 10, 0) with { From = z.At }, true);
+                });
+                B.After(1.45f, () => { B.Vfx.Burst(Vfx.Ball, at + Vector3.Up, c, .5f, 10, .5f); B.Area(at, 9, big with { From = at, Slow = 4 }, true); B.Camera.Kick(.8f); Audio.Play("heavy", .5f); });
                 break;
             case Element.Metal:
                 for (int i = 0; i < 12; i++)

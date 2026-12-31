@@ -113,14 +113,14 @@ public partial class Main : Node
         var v = Body("CHOOSE YOUR THREE", true, 16);
         var d = Save.Data;
         var info = Ui.Label("Tap a fighter to add it to the team. The oldest pick drops out.", 20, Colors.LightGray, true);
-        var grid = new GridContainer { Columns = 5, SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
+        var grid = new GridContainer { Columns = 6, SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
         grid.AddThemeConstantOverride("h_separation", 10);
         grid.AddThemeConstantOverride("v_separation", 10);
         var order = Ui.Label("", 24);
         void Refresh()
         {
             order.Text = $"Team: {Fighters.All[d.Team[0]].Name} (lead), {Fighters.All[d.Team[1]].Name}, {Fighters.All[d.Team[2]].Name}";
-            for (int i = 0; i < 10; i++)
+            for (int i = 0; i < Fighters.All.Length; i++)
             {
                 var b = grid.GetChild<Button>(i);
                 int slot = System.Array.IndexOf(d.Team, i);
@@ -129,7 +129,7 @@ public partial class Main : Node
                 b.Modulate = slot >= 0 ? Colors.White : new Color(.75f, .75f, .8f);
             }
         }
-        for (int i = 0; i < 10; i++)
+        for (int i = 0; i < Fighters.All.Length; i++)
         {
             int k = i;
             var f = Fighters.All[i];
@@ -141,8 +141,8 @@ public partial class Main : Node
                 info.AddThemeColorOverride("font_color", f.Color.Lightened(.3f));
                 Save.Write();
                 Refresh();
-            }, 224, 76);
-            b.AddThemeFontSizeOverride("font_size", 17);
+            }, 204, 76);
+            b.AddThemeFontSizeOverride("font_size", 15);
             b.AddThemeColorOverride("font_color", f.Color.Lightened(.35f));
             grid.AddChild(b);
         }

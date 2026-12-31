@@ -67,7 +67,7 @@ public partial class Hud : Control
             var size = GetViewportRect().Size;
             if (Editing) { if (d.Index == dragFinger) Save.Data.Layout[dragging] = new[] { d.Position.X / size.X, d.Position.Y / size.Y }; }
             else if (d.Index == stickFinger) Stick = ((d.Position - origin) / 90).LimitLength(1);
-            else if (d.Index == lookFinger) B.Camera.Drag(d.Relative.X);
+            else if (d.Index == lookFinger) B.Camera.Drag(d.Relative);
         }
         else if (ev is InputEventKey k && !k.Echo) Key(k);
     }
@@ -161,7 +161,7 @@ public partial class Hud : Control
         var pad = new Vector2(Input.GetJoyAxis(0, JoyAxis.LeftX), Input.GetJoyAxis(0, JoyAxis.LeftY));
         if (pad.Length() > .25f) Stick = pad.LimitLength(1);
         float look = Input.GetJoyAxis(0, JoyAxis.RightX);
-        if (B != null && Mathf.Abs(look) > .25f) B.Camera.Drag(look * 500 * (float)delta);
+        if (B != null && Mathf.Abs(look) > .25f) B.Camera.Drag(new Vector2(look * 500 * (float)delta, 0));
         QueueRedraw();
     }
 

@@ -21,7 +21,7 @@ public class SaveData
     public Dictionary<string, float[]> Layout { get; set; } = new();
     public int[] Team { get; set; } = { 0, 1, 2 };
     public int Arena { get; set; }
-    public int[] Xp { get; set; } = new int[10];
+    public int[] Xp { get; set; } = new int[Fighters.All.Length];
     public int BestWave { get; set; }
     public int ArcadeCleared { get; set; }
     public int BossRushCleared { get; set; }
@@ -39,7 +39,11 @@ public static class Save
         {
             using var f = FileAccess.Open(Path, FileAccess.ModeFlags.Read);
             var d = JsonSerializer.Deserialize<SaveData>(f.GetAsText());
-            if (d == null || d.Xp?.Length != 10 || d.Team?.Length != 3) return;
+            if (d == null || d.Xp == null || d.Team?.Length != 3) return;
+            // Saves from before a roster change keep their progress.
+            var xp = d.Xp;
+            System.Array.Resize(ref xp, Fighters.All.Length);
+            d.Xp = xp;
             d.Layout ??= new();
             Data = d;
         }

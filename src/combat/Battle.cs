@@ -233,6 +233,8 @@ public partial class Battle : Node3D
             case "MAGMA BREAK": Hazard(a.Position, 2.5f, 2.5f, new Dmg { Amount = 6, Element = Element.Fire, NoReact = true, Burn = 1 }, friendly); break;
             case "SHRAPNEL": splash.Amount = 16; Area(a.Position, 4.5f, splash, friendly); break;
             case "MAGNETIZE": Pull(a.Position, 7, friendly, 10); break;
+            case "ANNIHILATION": splash.Amount = 26; Area(a.Position, 4f, splash, friendly); Slow(.35f, .25f); break;
+            case "UNRAVEL": a.Slowed = 3; a.Poise += a.PoiseMax * .3f; Pull(a.Position, 5, friendly, 7); break;
             case "ECLIPSE": splash.Amount = 22; Area(a.Position, 4f, splash, friendly); Slow(.35f, .25f); break;
             case "SCATTER":
                 var spread = first == Element.Wind ? d.Element : first;
@@ -313,6 +315,7 @@ public partial class Battle : Node3D
             case Element.Wind: d.Launch = 13; d.Knock = 0; Pull(at, 7, true, 9); After(.2f, () => Area(at, 4, d, true)); Vfx.Pillar(at, 2.5f, 6, new Color(c, .5f), .7f); break;
             case Element.Light: d.Root = 1.5f; d.Poise = 45; Vfx.Burst(Vfx.Ball, at + Vector3.Up, c, 1, 6, .4f); Area(at, 6, d, true); break;
             case Element.Darkness: d.Root = 3f; d.Slow = 4; Hazard(at, 3, 3, D(5), true, .5f); Area(at, 3, d, true); break;
+            case Element.Void: d.Slow = 3; Pull(at, 9, true, 14); Vfx.Burst(Vfx.Ball, at + Vector3.Up, new Color(.1f, 0, .2f, .9f), 3, .3f, .5f); After(.45f, () => { Vfx.Shockwave(at, 4, c); Area(at, 3.5f, d, true); }); break;
             case Element.Metal: Active.Shield = 35; Pull(at, 6, true, 8); d.Poise = 60; After(.3f, () => { Vfx.Shockwave(at, 3.5f, c); Area(at, 3.5f, d, true); }); break;
         }
     }
