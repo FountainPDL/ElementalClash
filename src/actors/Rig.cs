@@ -96,6 +96,7 @@ void fragment() { ALBEDO = rim; }";
     bool overlayOn, hasTint;
     float attackT, startup, recover, flash, cast, pos, hurt;
     Swing swing;
+    float perfT, perfRelease, perfTotal, perfMark, perfLength;
     string current = "";
 
     public static Rig Build(string model, Color rim, float shade = 1f, bool particles = true)
@@ -114,7 +115,7 @@ void fragment() { ALBEDO = rim; }";
         r.awaken.Visible = false;
         r.anim = (AnimationPlayer)root.FindChild("AnimationPlayer", true, false);
         r.anim.CallbackModeProcess = AnimationMixer.AnimationCallbackModeProcess.Manual;
-        foreach (var name in new[] { "idle", "run", "charge", "jump" })
+        foreach (var name in new[] { "idle", "run", "charge", "jump", "guard" })
             r.anim.GetAnimation(name).LoopMode = name == "jump" ? Animation.LoopModeEnum.None : Animation.LoopModeEnum.Linear;
         r.anim.Play("idle");
         r.anim.Advance(GD.Randf() * 2);
@@ -153,6 +154,7 @@ void fragment() { ALBEDO = rim; }";
 
     public void Attack(Swing s, float windup, float follow)
     {
+        perfT = 0;
         swing = s; startup = Mathf.Max(.02f, windup); recover = Mathf.Max(.05f, follow); attackT = .0001f;
         // Restart even when the same swing repeats in a combo.
         if (current == s.ToString()) anim.Stop(true);
@@ -160,9 +162,20 @@ void fragment() { ALBEDO = rim; }";
         current = s.ToString(); pos = 0;
     }
 
+    /// Plays a signature clip ("skill" or "burst"), retimed so its release pose lands on the move's own hit frame.
+    public void Perform(string clip, float release, float total)
+    {
+        (perfMark, perfLength) = clip == "burst" ? (1.2f, 2f) : (.4f, 1f);
+        perfRelease = release; perfTotal = Mathf.Max(total, release + .05f); perfT = .0001f;
+        attackT = 0; cast = 0; pos = 0;
+        if (current == clip) anim.Stop(true);
+        anim.Play(clip, .08);
+        current = clip;
+    }
+
     public void Cast(float time)
     {
-        cast = time; attackT = 0;
+        cast = time; attackT = 0; perfT = 0;
         if (current == "cast") anim.Stop(true);
         anim.Play("cast", .08);
         current = "cast";
@@ -171,7 +184,7 @@ void fragment() { ALBEDO = rim; }";
     public void Hurt() => hurt = .25f;
     public void Flash() => flash = .09f;
     public void Tint(Color? c) { hasTint = c.HasValue; tint = c ?? default; }
-    public void CancelAttack() => attackT = 0;
+    public void CancelAttack() { attackT = 0; perfT = 0; }
 
     /// Shows the transformation: awakened mesh and a heavier elemental aura.
     public void Aura(Color? c, string model = "")
@@ -188,10 +201,19 @@ void fragment() { ALBEDO = rim; }";
         anim.Advance(dt * speed);
     }
 
-    public void Animate(float dt, float speed, bool airborne, bool dodging, bool charging)
+    public void Animate(float dt, float speed, bool airborne, bool dodging, bool charging, bool blocking = false)
     {
         cast -= dt; hurt -= dt;
-        if (dodging) { attackT = 0; Loop("dodge", 1, dt, .05); }
+        if (dodging) { attackT = 0; perfT = 0; Loop("dodge", 1, dt, .05); }
+        else if (perfT > 0)
+        {
+            perfT += dt;
+            float target = perfT < perfRelease ? perfMark * perfT / perfRelease
+                : Mathf.Lerp(perfMark, perfLength, Mathf.Min(1, (perfT - perfRelease) / (perfTotal - perfRelease)));
+            anim.Advance(Mathf.Max(0, target - pos));
+            pos = target;
+            if (perfT > perfTotal) perfT = 0;
+        }
         else if (attackT > 0)
         {
             attackT += dt;
@@ -206,6 +228,7 @@ void fragment() { ALBEDO = rim; }";
         }
         else if (cast > 0) Loop("cast", 1, dt, .08);
         else if (hurt > 0) Loop("hurt", 1.4f, dt, .04);
+        else if (blocking) Loop("guard", 1, dt, .06);
         else if (charging) Loop("charge", 1, dt, .08);
         else if (airborne) Loop("jump", 1, dt, .1);
         else if (speed > .12f) Loop("run", .7f + speed * .7f, dt);

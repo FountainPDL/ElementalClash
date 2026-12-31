@@ -31,6 +31,19 @@ void fragment() {
     else if (style == 6) { float f = smoothstep(0.03, 0.0, abs(fine - 0.5)); c = mix(a, b, f * 0.7); glow = b * f * 0.4; rough = 0.15; metal = 0.3; }
     else if (style == 7) { vec2 t = abs(fract(p / 5.0) - 0.5); float g = smoothstep(0.485, 0.5, max(t.x, t.y)); c = a * (0.7 + 0.5 * n); glow = b * g * (0.7 + 0.4 * sin(TIME * 1.5 - length(p) * 0.4)); rough = 0.3; }
     else { float plank = step(0.95, fract(p.x / 1.1)); c = mix(a * (0.8 + 0.35 * texture(noise, vec2(p.x * 0.3, p.y * 0.02)).r), b, plank); rough = 0.7; }
+    // Worn patches, hairline cracks and a carved crest at the centre.
+    float wear = texture(noise, p * 0.021 + vec2(0.37, 0.11)).r;
+    c *= 0.72 + 0.56 * smoothstep(0.3, 0.7, wear);
+    float crackle = smoothstep(0.018, 0.0, abs(texture(noise, p * 0.085 + vec2(0.6, 0.3)).r - 0.5)) * smoothstep(0.45, 0.6, wear);
+    c *= 1.0 - 0.45 * crackle;
+    float r = length(p); float ang = atan(p.y, p.x);
+    float crest = smoothstep(0.09, 0.0, abs(r - 4.6)) + smoothstep(0.05, 0.0, abs(r - 4.1)) + smoothstep(0.05, 0.0, abs(r - 1.3));
+    crest += step(1.3, r) * step(r, 4.1) * smoothstep(0.035, 0.0, abs(sin(ang * 4.0)) * r / 4.0);
+    crest += step(4.15, r) * step(r, 4.55) * step(0.55, fract(ang * 24.0 / 6.28318)) * step(fract(ang * 24.0 / 6.28318), 0.8);
+    crest += smoothstep(0.07, 0.0, abs(r - (2.7 + 0.7 * cos(ang * 8.0))));
+    c = mix(c, b * 1.3, clamp(crest, 0.0, 1.0) * 0.55);
+    glow += b * clamp(crest, 0.0, 1.0) * 0.12;
+    if (r < 21.6) c *= mix(1.0, 0.7, smoothstep(17.0, 21.4, r));
     ALBEDO = mix(c, b * 1.4, rings * 0.5);
     ROUGHNESS = rough; METALLIC = metal; EMISSION = glow;
     NORMAL_MAP = texture(bump, p * 0.12).rgb; NORMAL_MAP_DEPTH = style == 3 || style == 6 ? 0.25 : 0.7;
@@ -102,19 +115,21 @@ void sky() {
         sky.SetShaderParameter("low", C(Def.SkyLow));
         sky.SetShaderParameter("noise", noiseTex);
         sky.SetShaderParameter("stars", Def.Motes is "star" or "mote" ? 1f : 0f);
+        // Pale sand, snow and marble need less light or they wash out.
+        bool pale = C(Def.FloorA).Luminance > .45f;
         var env = new Godot.Environment
         {
             BackgroundMode = Godot.Environment.BGMode.Sky, Sky = new Sky { SkyMaterial = sky, RadianceSize = Sky.RadianceSizeEnum.Size64 },
-            AmbientLightSource = Godot.Environment.AmbientSource.Color, AmbientLightColor = C(Def.Ambient), AmbientLightEnergy = .55f,
-            TonemapMode = Godot.Environment.ToneMapper.Filmic, TonemapExposure = .85f, TonemapWhite = 1.6f,
-            FogEnabled = true, FogLightColor = C(Def.Fog), FogDensity = Def.FogDensity * .55f, FogSkyAffect = .15f,
+            AmbientLightSource = Godot.Environment.AmbientSource.Color, AmbientLightColor = C(Def.Ambient), AmbientLightEnergy = pale ? .38f : .55f,
+            TonemapMode = Godot.Environment.ToneMapper.Filmic, TonemapExposure = pale ? .66f : .85f, TonemapWhite = 1.6f,
+            FogEnabled = true, FogLightColor = C(Def.Fog), FogDensity = Def.FogDensity * .34f, FogSkyAffect = .15f,
             GlowEnabled = q > 0, GlowIntensity = .4f, GlowBloom = 0f, GlowHdrThreshold = 1.1f,
-            AdjustmentEnabled = q > 0, AdjustmentContrast = 1.08f, AdjustmentSaturation = 1.1f,
+            AdjustmentEnabled = q > 0, AdjustmentContrast = pale ? 1.18f : 1.1f, AdjustmentSaturation = 1.1f,
         };
         AddChild(new WorldEnvironment { Environment = env });
         AddChild(new DirectionalLight3D
         {
-            RotationDegrees = new Vector3(Def.SunPitch, 35, 0), LightColor = C(Def.Sun), LightEnergy = Def.SunEnergy * .72f,
+            RotationDegrees = new Vector3(Def.SunPitch, 35, 0), LightColor = C(Def.Sun), LightEnergy = Def.SunEnergy * (pale ? .58f : .72f),
             ShadowEnabled = q > 0, DirectionalShadowMaxDistance = q > 1 ? 55 : 32, DirectionalShadowMode = DirectionalLight3D.ShadowMode.Orthogonal,
         });
         AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-20, 215, 0), LightColor = C(Def.Accent), LightEnergy = .25f });
@@ -139,6 +154,8 @@ void sky() {
         for (int i = 0; i < 26; i++)
             Add(Crag(R(.5f, 1.2f), R(.7f, 1.8f)), rock, Polar(i * 13.8f + R(-4, 4), R(21.6f, 22.8f), R(-.6f, .1f)), new Vector3(0, R(0, 6), 0));
         Landmarks();
+        Dressing();
+        Bake();
         Motes();
     }
 

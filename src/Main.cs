@@ -181,15 +181,16 @@ public partial class Main : Node
 
     public const string Manual =
         "Move: drag the left side.  Camera: drag the right side.\n" +
-        "ATK: combo (tap again during a hit to chain). In the air it slams down.\n" +
+        "ATTACK: combo (tap again during a hit to chain). In the air it slams down.\n" +
         "HEAVY: hold to charge, release to strike. Breaks shields and shatters frozen foes.\n" +
-        "DODGE: just before a hit gives a PERFECT DODGE. When held or rooted it escapes for 25 energy.\n" +
+        "BLOCK: hold to guard. It drains stamina; raise it just before a hit to PARRY.\n" +
+        "DASH: just before a hit gives a PERFECT DODGE. When held or rooted it escapes for 25 energy.\n" +
         "SKILL: your element's technique.  BURST: ultimate when the ring is full.\n" +
         "Tap a portrait to switch.  AID calls that reserve for a support move.\n" +
         "AWAKEN: gold gauge, 14 seconds of power.  TEAM TECH: all three strike together.\n" +
         "Reactions: hit a marked foe with a second element (Fire+Nature, Water+Lightning, Light+Darkness...).\n" +
         "Red/orange ground shows where an attack lands. Green means safe.\n" +
-        "When a boss charges its ultimate, BURST to start a clash, then tap ATK.";
+        "When a boss charges its ultimate, BURST to start a clash, then tap ATTACK.";
 
     void Guide()
     {

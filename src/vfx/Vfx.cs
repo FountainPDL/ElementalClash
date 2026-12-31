@@ -123,7 +123,7 @@ public partial class Vfx : Node3D
     }
 
     public void Pillar(Vector3 at, float radius, float height, Color c, float life = .5f)
-        => Burst(Column, at + Vector3.Up * height / 2, new Color(c, c.A * .45f), 1, 1.25f, life, 0, new Vector3(radius, height, radius));
+        => Burst(Column, at + Vector3.Up * height / 2, new Color(c, c.A * .24f), 1, 1.25f, life, 0, new Vector3(radius, height, radius));
 
     public void Bolt(Vector3 from, Vector3 to, Color c)
     {
@@ -151,6 +151,7 @@ public partial class Vfx : Node3D
     public override void _Process(double delta)
     {
         float dt = (float)delta;
+        StageShows(dt);
         for (int i = live.Count - 1; i >= 0; i--)
         {
             var f = live[i];

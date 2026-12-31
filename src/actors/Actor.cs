@@ -61,6 +61,16 @@ public partial class Actor : CharacterBody3D
         var p = Position;
         var flat = new Vector2(p.X, p.Z).LimitLength(Battle.Bound - Radius);
         Position = new Vector3(flat.X, Mathf.Max(0, p.Y), flat.Y);
+        // Being launched into the edge of the stage is a wall slam.
+        if (Knock.LengthSquared() > 64 && flat.DistanceSquaredTo(new Vector2(p.X, p.Z)) > .0004f)
+        {
+            Knock = -Knock * .35f;
+            B.Vfx.Debris(Position + Vector3.Up, new Color("8a807a"), 12);
+            B.Vfx.Shockwave(Position, 3, Colors.White);
+            B.Camera.Kick(.3f);
+            Audio.Play("break", .8f);
+            if (!Friendly) { Stun = Mathf.Max(Stun, Boss ? 0 : .6f); Lose(12, Colors.Orange); if (Dead) return; }
+        }
         if (Position.Y <= 0 && VelY < 0) VelY = 0;
     }
 
@@ -69,6 +79,8 @@ public partial class Actor : CharacterBody3D
     /// Return true to ignore the hit entirely (dodge, invulnerability).
     protected virtual bool Evade(in Dmg d) => false;
     protected virtual float Guard(in Dmg d) => 1f;
+    /// Lets a defender soften a hit (blocking) before it is applied.
+    protected virtual void Filter(ref Dmg d) { }
     protected virtual void Hurt(in Dmg d, float amount) { }
     protected virtual void Die() { }
 
@@ -83,6 +95,7 @@ public partial class Actor : CharacterBody3D
     public void TakeHit(Dmg d)
     {
         if (Dead || Evade(d)) return;
+        Filter(ref d);
         float amount = d.Amount * Guard(d);
         var color = Fighters.Of(d.Element).Color;
         if (Frozen > 0 && d.Heavy) { amount *= 1.4f; Frozen = 0; B.Say("SHATTER", color); B.Vfx.Sparks(Center, new Color("cfefff")); }

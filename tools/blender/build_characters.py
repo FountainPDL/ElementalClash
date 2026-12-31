@@ -51,7 +51,7 @@ class Mesh:
             self.m.append(mat)
 
     # -- primitives ---------------------------------------------------------
-    def tube(self, a, b, r0, r1, mat, color, weight, seg=8, caps=True):
+    def tube(self, a, b, r0, r1, mat, color, weight, seg=12, caps=True):
         a, b = Vector(a), Vector(b)
         axis = (b - a).normalized()
         x = axis.orthogonal().normalized()
@@ -195,6 +195,19 @@ def side_weight(side):
 
 
 # -- shared body --------------------------------------------------------------
+def hand(m, S, side, s, skin):
+    """Fist with knuckles and thumb."""
+    b = S.get("bulk", 1.0)
+    w = V(*BONES["fore." + side][1])
+    palm = w + V(s * .01, .012, -.045)
+    bone = "fore." + side
+    m.ball(palm, .047 * b, BODY, skin, bone, seg=10, scale=(.85, 1.05, 1.1))
+    for i in range(4):
+        a = palm + V(0, .028 * b, (.03 - i * .022) * b)
+        m.tube(a, a + V(-s * .012, .028 * b, -.008), .012 * b, .01 * b, BODY, skin, bone, seg=6)
+        m.tube(a + V(-s * .012, .028 * b, -.008), a + V(-s * .04 * b, .006, -.012), .01 * b, .009 * b, BODY, skin, bone, seg=6)
+    m.tube(palm + V(-s * .02, .01, .03), palm + V(-s * .045 * b, .045, -.005), .014 * b, .01 * b, BODY, skin, bone, seg=6)
+
 def body(m, S):
     b = S.get("bulk", 1.0)
     skin = rgb(S.get("skin", "0c0a12"))
@@ -202,7 +215,8 @@ def body(m, S):
     m.tube((0, 0, .96), (0, 0, 1.08), .085 * b, .08 * b, BODY, skin, "hips")
     m.tube((0, 0, 1.1), (0, 0, 1.36), .085 * b, .14 * b, BODY, skin, "chest", seg=10)
     m.tube((0, 0, 1.4), (0, 0, 1.5), .035, .035, BODY, skin, "head")
-    m.ball((0, 0, 1.66), .2, BODY, skin, "head", seg=18)
+    m.ball((0, 0, 1.66), .2, BODY, skin, "head", seg=26)
+    m.ball((0, 0, 1.09), .086 * b, BODY, skin, "hips", seg=12)
     for s in (-1, 1):
         # Narrow glowing eyes, angled like the concept art.
         eye = rgb(S.get("eyes", S["color"]))
@@ -214,10 +228,20 @@ def body(m, S):
         a2 = V(*BONES["fore." + side][1])
         m.tube(a0, a1, .055 * b, .042 * b, BODY, skin, "arm." + side)
         m.tube(a1, a2, .045 * b, .035 * b, BODY, skin, "fore." + side)
-        m.ball(a2 + V(s * .008, .01, -.045), .055 * b, BODY, skin, "fore." + side, seg=8)
+        hand(m, S, side, s, skin)
+        m.ball(a0, .058 * b, BODY, skin, "arm." + side, seg=10)
+        m.ball(a1, .046 * b, BODY, skin, "fore." + side, seg=10)
         t0, t1 = V(*BONES["thigh." + side][0]), V(*BONES["shin." + side][0])
         t2 = V(*BONES["shin." + side][1])
-        m.tube(t0, t1, .068 * b, .05 * b, BODY, skin, "thigh." + side)
+        m.tube(t0, t1, .068 * b, .05 * b, BODY, skin, "thigh." + side, seg=12)
+        m.ball(t1, .054 * b, BODY, skin, "shin." + side, seg=10)
+        # Thigh strap, knee guard, boot laces and heel.
+        m.ring(t0.lerp(t1, .45), .066 * b, .011, CLOTH, rgb("2a2233"), "thigh." + side, seg=14)
+        m.shard(t1 + V(0, .05 * b, -.1), t1 + V(0, .075 * b, .1), .045 * b, METAL, trim, accent, "shin." + side, flat=.4, belly=.55)
+        for k in range(3):
+            q = t1.lerp(t2, .55 + k * .13)
+            m.ring(q, (.058 - k * .004) * b, .006, GLOW if k == 0 else CLOTH, accent if k == 0 else rgb("2a2233"), "shin." + side, seg=12)
+        m.shard(t2 + V(0, -.04, -.03), t2 + V(0, -.11, -.075), .035 * b, CLOTH, rgb("17131f"), accent, "shin." + side, flat=.8)
         m.tube(t1, t2, .052 * b, .04 * b, BODY, skin, "shin." + side)
         # Boots with a trim cuff.
         boot = rgb("17131f")
@@ -241,17 +265,28 @@ def coat(m, S, length=1.0, ragged=0.0, open_front=True):
         m.shard((s * .09, -.06, 1.38), (s * .2 * b, -.12, 1.6), .08, CLOTH, c0, c1, "chest", flat=.25, sides=4, belly=.4)
     m.ring((0, 0, 1.06), .115 * b, .028, CLOTH, rgb("1b1622"), "hips", seg=14)
     m.shard((0, .125 * b, 1.11), (0, .15 * b, .97), .045, GLOW, mix(trim, (1, 1, 1), .4), trim, "hips", flat=.3, belly=.35)
+    # Element crest on the back, shoulder straps and a knotted sash with hanging tails.
+    m.ring((0, -.155 * b, 1.27), .055, .011, GLOW, trim, "chest", tilt=(math.pi / 2, 0, 0), seg=18)
+    for i in range(6):
+        a = i * math.tau / 6
+        m.shard((math.cos(a) * .06, -.158 * b, 1.27 + math.sin(a) * .06), (math.cos(a) * .115, -.15 * b, 1.27 + math.sin(a) * .115), .014, GLOW, mix(trim, (1, 1, 1), .5), trim, "chest", flat=.3)
+    for s in (-1, 1):
+        m.ribbon([(s * .15 * b, .09, 1.42), (s * .03, .19 * b, 1.2), (-s * .11 * b, .12, 1.07)], .016, CLOTH, rgb("2a2233"), rgb("2a2233"), "chest")
+        m.ball((s * .085 * b, .125 * b, 1.06), .024, METAL, rgb("d8c46a"), "hips", seg=8)
+    m.ribbon([(.1 * b, .13 * b, 1.05), (.14 * b, .19 * b, .86), (.15 * b, .2 * b, .66)], [.032, .04, .008], CLOTH, trim, c1, side_weight("R"), wobble=.5)
+    m.ribbon([(.06 * b, .135 * b, 1.05), (.07 * b, .2 * b, .9), (.05 * b, .21 * b, .76)], [.026, .032, .006], CLOTH, trim, c1, side_weight("R"), wobble=.5)
     low = 1.04 - .84 * length
 
-    def panel(angle0, angle1, weight, flare, drop, cols=4, rows=6):
+    def panel(angle0, angle1, weight, flare, drop, cols=8, rows=8):
         verts, faces, cols_c = [], [], []
         for j in range(rows + 1):
             k = j / rows
             for i in range(cols + 1):
                 a = angle0 + (angle1 - angle0) * i / cols
-                r = (.125 + flare * k ** 1.3) * b
+                pleat = 1 + .13 * k * math.cos(i * math.pi)          # folds deepen toward the hem
+                r = (.125 + flare * k ** 1.3) * b * pleat
                 z = 1.05 - (1.05 - drop) * k
-                if j == rows: z += (i % 2) * .13 * (1 + ragged) - rnd.random() * .09 * ragged
+                if j == rows: z += (i % 2) * .09 * (1 + ragged) + (.07 if i % 4 == 0 else 0) - rnd.random() * .09 * ragged
                 verts.append((math.sin(a) * r, math.cos(a) * r * .85, z))
         for j in range(rows):
             for i in range(cols):
@@ -265,6 +300,20 @@ def coat(m, S, length=1.0, ragged=0.0, open_front=True):
                 vi = base + j * (cols + 1) + i
                 m.c[vi] = mix(c0, c1, k ** 1.6)
                 m.wob[vi] = .35 * k
+        # Darker lining just inside, so the coat has depth from every angle.
+        inner = [(x * .9, y * .9, z + .015) for x, y, z in verts]
+        m.add(inner, [f[::-1] for f in faces], CLOTH, mix(c0, (0, 0, 0), .55), weight)
+        # Embroidered stripes down both edges and above the hem.
+        for edge in (0, cols):
+            line = [Vector(verts[j * (cols + 1) + edge]) * 1.0 for j in range(rows + 1)]
+            for j in range(rows):
+                out = V(line[j].x, line[j].y, 0).normalized() * .006
+                nxt = Vector(verts[j * (cols + 1) + (edge + (1 if edge == 0 else -1))]) - Vector(verts[j * (cols + 1) + edge])
+                step = nxt.normalized() * .02
+                m.add([line[j] + out, line[j] + out + step, line[j + 1] + out + step, line[j + 1] + out], [[0, 1, 2, 3]], GLOW, mix(trim, c1, j / rows), weight, .35 * j / rows)
+        band = [Vector(verts[(rows - 2) * (cols + 1) + i]) * 1.008 for i in range(cols + 1)]
+        for i in range(cols):
+            m.add([band[i], band[i + 1], band[i + 1] + V(0, 0, .014), band[i] + V(0, 0, .014)], [[0, 1, 2, 3]], GLOW, trim, weight, .25)
         # Glowing hem line.
         hem = [Vector(verts[rows * (cols + 1) + i]) for i in range(cols + 1)]
         for i in range(cols):
@@ -272,8 +321,8 @@ def coat(m, S, length=1.0, ragged=0.0, open_front=True):
 
     pi = math.pi
     panel(pi - 1.0, pi + 1.0, tail_weight, .24, low)                     # back
-    panel(.95, pi - 1.0, side_weight("R"), .2, low + .12, cols=3)        # right
-    panel(pi + 1.0, math.tau - .95, side_weight("L"), .2, low + .12, cols=3)  # left
+    panel(.95, pi - 1.0, side_weight("R"), .2, low + .12, cols=6)        # right
+    panel(pi + 1.0, math.tau - .95, side_weight("L"), .2, low + .12, cols=6)  # left
     if not open_front:
         panel(-.95, .95, "hips", .1, low + .3, cols=3)
 
@@ -321,6 +370,12 @@ def hair(m, S):
             n = (p - V(0, 0, 1.66)).normalized()
             tip = p + n * height * (.45 + rnd.random() * .4) + sweep + V(0, 0, height * (.35 if kind == "bolt" else .2))
             spikes(m, S, [(p - n * .03, tip)], base_col, tip_col, .07, wob, mat)
+        for i in range(16):
+            a = i / 16 * math.tau + .2
+            p = scalp(a, .25 + (i % 2) * .3, .19)
+            if math.cos(a) > .5: continue
+            n = (p - V(0, 0, 1.66)).normalized()
+            spikes(m, S, [(p - n * .02, p + n * height * .35 + sweep * 1.3 + V(0, 0, height * .12))], base_col, tip_col, .045, wob, mat)
         # Fringe across the brow.
         for i in range(5):
             x = (i - 2) * .065
@@ -394,7 +449,13 @@ def weapon(m, S, kind, side="R"):
     white = mix(c0, (1, 1, 1), .65)
     dark, steel = rgb("231c2c"), rgb("c4cbd8")
     at = lambda x, y, z=0: o + V(x, y, z)
-    def grip(back=-.14, front=.12): m.tube(at(0, back), at(0, front), .024, .024, CLOTH, dark, w, seg=6)
+    def grip(back=-.14, front=.12):
+        m.tube(at(0, back), at(0, front), .024, .024, CLOTH, dark, w, seg=8)
+        n = 5
+        for i in range(n):
+            m.ring(at(0, back + (front - back) * (i + .5) / n), .027, .006, CLOTH, c0 if i % 2 == 0 else steel, w, tilt=(math.pi / 2, 0, 0), seg=10)
+        m.shard(at(0, back), at(0, back - .1), .03, GLOW, white, c0, w, flat=1)
+        m.ribbon([at(0, back), at(.02, back - .14, -.1), at(.0, back - .2, -.22)], [.018, .022, .003], CLOTH, c0, c1, w, side=(1, 0, 0), wobble=.8)
     if kind in ("flameblade", "crystalblade", "boltblade", "sword", "greatblade"):
         grip()
         m.ball(at(0, -.17), .038, GLOW, c0, w, seg=8)
@@ -809,6 +870,97 @@ def animations(arm, S):
         frames.append((f, p, o))
     frames.append((30, merge(ready, {"root": (0, 0, TAU)}), {}))
     clip(arm, "Spin", frames)
+    signature(arm, S, ready)
+    # guard: braced low behind crossed arms and weapon.
+    keys = []
+    for i in range(5):
+        k = i / 4
+        s = math.sin(k * TAU)
+        keys.append((i * 8, merge(ready, {
+            "hips": (0, 0, -.5), "chest": (-.3 + s * .02, 0, .25), "head": (.25, 0, -.15),
+            "arm.R": (1.25, .55, 0), "fore.R": (1.35, 0, 0), "weapon.R": (.35, 0, -.9),
+            "arm.L": (1.15, -.55, 0), "fore.L": (1.45, 0, 0), "weapon.L": (.2, 0, .9),
+            "thigh.R": (-.45, -.2, 0), "shin.R": (-.55, 0, 0), "thigh.L": (.75, .2, 0), "shin.L": (-.95, 0, 0),
+            "tail1": (-.3 - s * .05, 0, 0), "float": (0, 0, k * TAU)}), {"hips": (0, 0, -.2 + s * .006)}))
+    clip(arm, "guard", keys)
+
+
+# -- signature techniques ------------------------------------------------------
+def signature(arm, S, ready):
+    """"skill": 1 s, releases at frame 12. "burst": 2 s, wind-up to frame 30, releases at frame 36."""
+    kind = S.get("extra", "")
+    TAU, P = math.tau, math.pi
+    def p(**d):
+        """Pose shorthand: aR=upper arm right, fR=forearm, wR=weapon, tR=thigh, sR=shin, c=chest, h=head."""
+        names = dict(aR="arm.R", fR="fore.R", wR="weapon.R", aL="arm.L", fL="fore.L", wL="weapon.L",
+                     tR="thigh.R", sR="shin.R", tL="thigh.L", sL="shin.L", c="chest", h="head", hp="hips",
+                     r="root", t1="tail1", t2="tail2", dR="side.R", dL="side.L", fl="float")
+        return merge(ready, {names[k]: v for k, v in d.items()})
+    wide = dict(tR=(.1, -.5, 0), sR=(-.5, 0, 0), tL=(.1, .5, 0), sL=(-.5, 0, 0))
+    crouch = p(c=(-.55, 0, 0), h=(.45, 0, 0), tR=(1.1, -.2, 0), sR=(-1.8, 0, 0), tL=(.6, .2, 0), sL=(-1.5, 0, 0),
+               aR=(-.5, -.5, 0), aL=(-.5, .5, 0), t1=(-.2, 0, 0), dR=(0, -.5, 0), dL=(0, .5, 0))
+    both_up = p(c=(.25, 0, 0), h=(.35, 0, 0), aR=(2.9, -.3, 0), fR=(.3, 0, 0), aL=(2.9, .3, 0), fL=(.3, 0, 0),
+                wR=(-.4, 0, 0), t1=(-.7, 0, 0), t2=(-.6, 0, 0), dR=(0, -.8, 0), dL=(0, .8, 0), **wide)
+    slam = p(c=(-.9, 0, 0), h=(.65, 0, 0), aR=(.8, -.15, 0), aL=(.8, .15, 0), wR=(-.6, 0, 0), t1=(-1.0, 0, 0), t2=(-.7, 0, 0),
+             tR=(1.2, -.3, 0), sR=(-1.6, 0, 0), tL=(.3, .5, 0), sL=(-1.2, 0, 0), dR=(-.3, -.8, 0), dL=(-.3, .8, 0))
+    lunge = p(c=(-.6, 0, .3), h=(.45, 0, -.4), aR=(1.65, -.1, 0), fR=(0, 0, 0), wR=(-.25, 0, 0), aL=(-1.2, .5, 0),
+              tR=(1.15, 0, 0), sR=(-1.0, 0, 0), tL=(-.8, 0, 0), sL=(-.2, 0, 0), t1=(-1.2, 0, 0), t2=(-.4, 0, 0), dR=(-1.0, -.3, 0), dL=(-1.0, .3, 0))
+    coil = p(hp=(0, 0, -.8), c=(-.25, 0, -.7), h=(.1, 0, 1.2), aR=(-.9, -.6, 0), fR=(1.3, 0, 0), wR=(-.5, 0, 0), aL=(1.3, .2, -.4), fL=(.6, 0, 0),
+             tR=(-.5, -.3, 0), sR=(-.6, 0, 0), tL=(.8, .2, 0), sL=(-1.1, 0, 0))
+    sweep = p(hp=(0, 0, .55), c=(-.2, 0, .75), h=(0, 0, -1.0), aR=(1.4, .1, .9), fR=(.1, 0, 0), aL=(-.8, .9, 0), t1=(-.4, 0, .7), t2=(-.3, 0, .7), **wide)
+    palms = p(c=(-.1, 0, 0), h=(.1, 0, 0), aR=(1.55, .3, 0), fR=(.1, 0, 0), aL=(1.55, -.3, 0), fL=(.1, 0, 0), wR=(.3, 0, 0),
+              tR=(.6, -.3, 0), sR=(-.7, 0, 0), tL=(-.5, .3, 0), sL=(-.3, 0, 0), t1=(-.8, 0, 0))
+    gather = p(c=(.15, 0, 0), h=(-.2, 0, 0), aR=(.7, -.2, .8), fR=(1.5, 0, 0), aL=(.7, .2, -.8), fL=(1.5, 0, 0), **wide)
+    raise_one = p(c=(.2, 0, 0), h=(.4, 0, 0), aR=(3.0, -.12, 0), fR=(0, 0, 0), wR=(-1.55, 0, 0), aL=(.2, 1.2, 0), t1=(-.6, 0, 0), t2=(-.5, 0, 0), **wide)
+    point = p(c=(-.2, 0, .5), h=(.1, 0, -.6), aR=(1.57, -.05, 0), fR=(0, 0, 0), wR=(-.05, 0, 0), aL=(-.7, .8, 0), tR=(.7, 0, 0), sR=(-.7, 0, 0), tL=(-.6, .2, 0), t1=(-.7, 0, 0))
+    cross = p(c=(-.3, 0, 0), aR=(1.2, .7, 0), fR=(1.0, 0, 0), aL=(1.2, -.7, 0), fL=(1.0, 0, 0), wR=(.4, 0, -.5), wL=(.4, 0, .5), tR=(.9, 0, 0), sR=(-1.3, 0, 0), tL=(.2, 0, 0), sL=(-.9, 0, 0))
+    open_ = p(c=(.3, 0, 0), h=(.3, 0, 0), aR=(.5, -1.7, 0), fR=(.1, 0, 0), aL=(.5, 1.7, 0), fL=(.1, 0, 0), wR=(-.3, 0, -.6), wL=(-.3, 0, .6),
+              tR=(.2, -.2, 0), sR=(-.2, 0, 0), tL=(-.3, .2, 0), sL=(-.7, 0, 0), t1=(-.5, 0, 0), t2=(-.5, 0, 0), dR=(0, -1.0, 0), dL=(0, 1.0, 0))
+    def turned(q, a): return merge(q, {"root": (0, 0, a)})
+
+    # (wind-up, release, follow-through), with hip heights
+    skill = {
+        "fire":      ((coil, -.22), (lunge, -.3), (lunge, -.26)),
+        "water":     ((coil, -.14), (turned(open_, 3.6), 0), (turned(open_, TAU), -.04)),
+        "lightning": ((crouch, -.34), (lunge, -.22), (sweep, -.18)),
+        "ice":       ((raise_one, .04), (slam, -.36), (slam, -.36)),
+        "nature":    ((both_up, .06), (slam, -.34), (palms, -.12)),
+        "earth":     ((both_up, .12), (slam, -.42), (slam, -.4)),
+        "wind":      ((crouch, -.3), (turned(open_, 4.2), .25), (turned(open_, TAU), .12)),
+        "light":     ((raise_one, .02), (point, -.14), (point, -.14)),
+        "dark":      ((coil, -.2), (turned(sweep, 2.5), -.18), (turned(sweep, TAU), -.16)),
+        "metal":     ((coil, -.28), (slam, -.34), (slam, -.32)),
+        "void":      ((gather, -.12), (palms, -.16), (palms, -.14)),
+    }.get(kind, ((coil, -.2), (lunge, -.2), (lunge, -.2)))
+    (w, wz), (r, rz), (f, fz) = skill
+    lift = lambda z: {"hips": (0, 0, z)}
+    clip(arm, "skill", [(0, ready, {}), (8, w, lift(wz)), (12, r, lift(rz)), (20, f, lift(fz)), (30, turned(ready, TAU) if kind in ("water", "wind", "dark") else ready, {})])
+
+    # Ultimates: gather, rise into the air, then release with the whole body.
+    hover = dict(tR=(.7, -.1, 0), sR=(-1.3, 0, 0), tL=(-.2, .1, 0), sL=(-.4, 0, 0))
+    rise = {
+        "earth": merge(both_up, {"thigh.R": (1.4, -.3, 0), "shin.R": (-1.9, 0, 0)}),
+        "metal": merge(raise_one, {"arm.L": (2.8, .2, 0), "fore.L": (.4, 0, 0)}),
+        "water": turned(open_, TAU), "wind": turned(open_, TAU * 2), "light": raise_one,
+        "lightning": raise_one, "void": merge(open_, {"thigh.R": hover["tR"], "shin.R": hover["sR"]}),
+        "dark": merge(both_up, {"chest": (.5, 0, 0)}), "nature": open_, "ice": both_up,
+        "fire": merge(coil, {"thigh.R": hover["tR"], "shin.R": hover["sR"], "arm.R": (2.7, -.6, 0)}),
+    }.get(kind, both_up)
+    release = {"fire": slam, "water": palms, "lightning": point, "ice": slam, "nature": slam, "earth": slam,
+               "wind": turned(sweep, TAU), "light": point, "dark": sweep, "metal": slam, "void": palms}.get(kind, slam)
+    if kind == "water": release = turned(palms, TAU)
+    if kind == "wind": release = turned(sweep, TAU * 2)
+    height = {"earth": .9, "water": .45, "wind": .8, "lightning": .5, "light": .55, "void": .6, "dark": .7, "fire": .75, "ice": .6, "nature": .3, "metal": .85}.get(kind, .5)
+    low = {"fire": -.34, "ice": -.38, "nature": -.36, "earth": -.45, "metal": -.42}.get(kind, -.16)
+    keys = [(0, ready, {}), (7, crouch, lift(-.34)), (10, crouch, lift(-.36))]
+    if kind in ("water", "wind"):
+        turns = 1 if kind == "water" else 2
+        for i in range(1, turns * 4 + 1):
+            keys.append((10 + i * 20 // (turns * 4), turned(open_, i * TAU / 4), lift(height * i / (turns * 4))))
+    else:
+        keys += [(18, rise, lift(height * .8)), (30, merge(rise, {"float": (0, 0, 4)}), lift(height))]
+    keys += [(33, merge(rise, {"float": (0, 0, 5)}), lift(height + .06)), (36, release, lift(low)), (48, release, lift(low + .02)), (60, turned(ready, release.get("root", (0, 0, 0))[2]), {})]
+    clip(arm, "burst", keys)
 
 
 # -- assembly -----------------------------------------------------------------------

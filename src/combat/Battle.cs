@@ -33,6 +33,7 @@ public partial class Battle : Node3D
     readonly Queue<Line> lines = new();
 
     class Shot { public Node3D Node; public Vector3 Vel; public float Life, R, Weight; public bool Friendly, Pierce; public Dmg D; public readonly HashSet<Actor> Seen = new(); }
+    public ArenaView Arena;
     public class Zone { public Vector3 At; public float R, Life, Tick, Next; public Action<Zone> Run; }
     class Tele { public Shape Shape; public Vector3 At, Dir; public float Size, Width, T, Time; public Dmg D; public Actor Owner; public Node3D Node, Fill; public Action Done; }
     class Timer { public float T; public Action Run; }
@@ -48,7 +49,7 @@ public partial class Battle : Node3D
 
     public override void _Ready()
     {
-        AddChild(new ArenaView { Def = Arenas.All[ArenaIndex] });
+        AddChild(Arena = new ArenaView { Def = Arenas.All[ArenaIndex] });
         AddChild(Vfx = new Vfx());
         for (int i = 0; i < 3; i++)
         {
@@ -99,6 +100,8 @@ public partial class Battle : Node3D
     /// Damages every foe of a side inside radius; minDot limits it to a cone around facing.
     public int Area(Vector3 at, float radius, Dmg d, bool friendly, Vector3 facing = default, float minDot = -1)
     {
+        // Attacks carry into the scenery.
+        if (d.Amount >= 9) Arena.Shatter(minDot > -1 ? at + facing * radius * .5f : at, minDot > -1 ? radius * .6f : radius, Vfx);
         int n = 0;
         foreach (var a in Foes(friendly))
         {
@@ -288,11 +291,12 @@ public partial class Battle : Node3D
         rig.Position = me.Position + me.Basis.X * 1.8f;
         var look = at - rig.Position;
         rig.Rotation = new Vector3(0, Mathf.Atan2(-look.X, -look.Z), 0);
-        rig.Attack(Swing.Overhead, .25f, .4f);
+        rig.Perform("skill", .25f, .75f);
+        Vfx.Sigil(rig.Position, f.Def.Color, 1.3f, .9f);
         f.Puppet = rig;
         After(.9f, () => { f.Puppet = null; Vfx.Pillar(rig.Position, .7f, 2.5f, f.Def.Color, .3f); rig.QueueFree(); });
         Say(f.Def.Assist.ToUpper(), f.Def.Color);
-        Audio.Play("skill", 1.2f);
+        Audio.Play("skill_" + f.Def.Element.ToString().ToLowerInvariant(), 1.1f);
         After(.25f, () => AssistEffect(f, at));
     }
 
@@ -368,7 +372,7 @@ public partial class Battle : Node3D
         // The clash replaces the ultimate, so its pending ground attack is removed.
         foreach (var t in teles.FindAll(t => t.Owner == foe)) { t.Node.QueueFree(); teles.Remove(t); }
         foe.Position = f.Position + f.Facing * 7;
-        Say("TECHNIQUE CLASH - TAP ATK!", Colors.Gold);
+        Say("TECHNIQUE CLASH - TAP ATTACK!", Colors.Gold);
         Audio.Play("awaken");
         return true;
     }

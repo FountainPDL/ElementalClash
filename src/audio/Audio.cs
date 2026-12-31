@@ -1,19 +1,25 @@
-using System;
 using System.Collections.Generic;
 using Godot;
 
-/// All sound is synthesised at startup, so the game ships no third-party audio.
+/// Plays the game's original audio (rendered by tools/audio/make_audio.py into art/audio).
 public partial class Audio : Node
 {
     public static Audio I;
-    const int Rate = 22050;
-    readonly Dictionary<string, AudioStreamWav> sounds = new();
+    readonly Dictionary<string, List<AudioStream>> sounds = new();
+    readonly Dictionary<string, AudioStreamOggVorbis> tracks = new();
     readonly Dictionary<string, ulong> last = new();
-    readonly AudioStreamPlayer[] voices = new AudioStreamPlayer[10];
-    AudioStreamPlayer music;
+    readonly AudioStreamPlayer[] voices = new AudioStreamPlayer[16];
+    AudioStreamPlayer music, fading;
     string track = "";
     int next;
-    readonly Random rng = new(7);
+    float fade = 1;
+
+    static readonly string[] Names =
+    {
+        "swing", "hit", "heavy", "dodge", "jump", "block", "parry", "break", "skill", "burst", "awaken", "warn", "react", "switch", "hurt", "ko", "ui",
+        "skill_fire", "skill_water", "skill_lightning", "skill_ice", "skill_nature", "skill_earth", "skill_wind", "skill_light",
+        "skill_darkness", "skill_metal", "skill_void",
+    };
 
     public override void _Ready()
     {
@@ -21,98 +27,58 @@ public partial class Audio : Node
         ProcessMode = ProcessModeEnum.Always;
         for (int i = 0; i < voices.Length; i++) AddChild(voices[i] = new AudioStreamPlayer());
         AddChild(music = new AudioStreamPlayer());
-        Make("swing", .12f, t => Noise() * Env(t, .12f) * .25f * MathF.Sin(t * 26));
-        Make("hit", .14f, t => (Noise() * .5f + Sine(160 - t * 500, t)) * Env(t, .14f) * .6f);
-        Make("heavy", .35f, t => (Noise() * .35f + Sine(90 - t * 120, t)) * Env(t, .35f) * .9f);
-        Make("dodge", .18f, t => Noise() * MathF.Sin(t / .18f * MathF.PI) * .2f);
-        Make("jump", .15f, t => Sine(300 + t * 900, t) * Env(t, .15f) * .3f);
-        Make("skill", .4f, t => (Sine(420 + t * 700, t) + Sine(630 + t * 900, t) * .5f) * Env(t, .4f) * .35f);
-        Make("burst", 1.1f, t => (Sine(60 + t * 40, t) + Noise() * .3f + Sine(220 + t * 300, t) * .4f) * MathF.Min(1, t * 6) * Env(t, 1.1f) * .7f);
-        Make("awaken", .9f, t => (Sine(220, t) + Sine(277, t) + Sine(330 + t * 200, t)) * MathF.Sin(t / .9f * MathF.PI) * .25f);
-        Make("warn", .22f, t => MathF.Sign(Sine(740, t)) * Env(t, .22f) * .16f);
-        Make("react", .3f, t => (Sine(880, t) + Sine(1320, t) * .6f) * Env(t, .3f) * .3f);
-        Make("switch", .2f, t => Sine(500 + MathF.Floor(t * 20) * 130, t) * Env(t, .2f) * .3f);
-        Make("hurt", .2f, t => (Sine(130, t) + Noise() * .4f) * Env(t, .2f) * .5f);
-        Make("ko", .5f, t => Sine(300 - t * 480, t) * Env(t, .5f) * .4f);
-        Make("ui", .08f, t => Sine(900, t) * Env(t, .08f) * .25f);
-        Loop("menu", 84, new[] { 0, -4, 3, -2 }, false);
-        Loop("battle", 132, new[] { 0, 0, -4, -2 }, true);
-        Loop("boss", 152, new[] { -5, -4, -5, -2 }, true);
-    }
-
-    float Noise() => (float)rng.NextDouble() * 2 - 1;
-    static float Sine(float f, float t) => MathF.Sin(MathF.Tau * f * t);
-    static float Env(float t, float len) => MathF.Pow(1 - t / len, 2);
-
-    static AudioStreamWav Wav(float[] s)
-    {
-        var bytes = new byte[s.Length * 2];
-        for (int i = 0; i < s.Length; i++)
+        AddChild(fading = new AudioStreamPlayer());
+        foreach (var name in Names)
         {
-            short v = (short)(Math.Clamp(s[i], -1f, 1f) * 32000);
-            bytes[i * 2] = (byte)v; bytes[i * 2 + 1] = (byte)(v >> 8);
+            var list = new List<AudioStream>();
+            // Some effects have numbered variants so repeated hits never sound identical.
+            for (int i = 1; ResourceLoader.Exists($"res://art/audio/{name}{i}.ogg"); i++) list.Add(GD.Load<AudioStream>($"res://art/audio/{name}{i}.ogg"));
+            if (list.Count == 0) list.Add(GD.Load<AudioStream>($"res://art/audio/{name}.ogg"));
+            sounds[name] = list;
         }
-        return new AudioStreamWav { Format = AudioStreamWav.FormatEnum.Format16Bits, MixRate = Rate, Data = bytes };
-    }
-
-    void Make(string name, float len, Func<float, float> f)
-    {
-        var s = new float[(int)(len * Rate)];
-        for (int i = 0; i < s.Length; i++) s[i] = f(i / (float)Rate);
-        sounds[name] = Wav(s);
-    }
-
-    void Loop(string name, int bpm, int[] roots, bool drums)
-    {
-        float beat = 60f / bpm, bar = beat * 4;
-        var s = new float[(int)(bar * roots.Length * Rate)];
-        int[] arp = { 0, 7, 12, 15, 12, 7, 3, 7 };
-        for (int i = 0; i < s.Length; i++)
+        foreach (var name in new[] { "menu", "battle", "boss" })
         {
-            float t = i / (float)Rate;
-            int r = roots[(int)(t / bar) % roots.Length];
-            float root = 110 * MathF.Pow(2, r / 12f);
-            float eighth = t % (beat / 2);
-            float note = root * 2 * MathF.Pow(2, arp[(int)(t / (beat / 2)) % arp.Length] / 12f);
-            float v = Sine(root / 2, t) * .22f + (Sine(note, t) + .3f * Sine(note * 2, t)) * MathF.Exp(-eighth * 9) * .14f;
-            v += (Sine(root, t) + Sine(root * 1.5f, t)) * .045f;
-            if (drums)
-            {
-                float b = t % beat;
-                v += Sine(55 + 60 * MathF.Exp(-b * 30), b) * MathF.Exp(-b * 12) * .4f;
-                if ((int)(t / beat) % 2 == 1) v += Noise() * MathF.Exp(-b * 22) * .16f;
-                v += Noise() * MathF.Exp(-eighth * 70) * .05f;
-            }
-            s[i] = v;
+            var s = GD.Load<AudioStreamOggVorbis>($"res://art/audio/music_{name}.ogg");
+            s.Loop = true;
+            tracks[name] = s;
         }
-        var w = Wav(s);
-        w.LoopMode = AudioStreamWav.LoopModeEnum.Forward;
-        w.LoopEnd = s.Length;
-        sounds[name] = w;
+    }
+
+    public override void _Process(double delta)
+    {
+        if (fade >= 1) return;
+        fade = Mathf.Min(1, fade + (float)(delta / System.Math.Max(.05, Engine.TimeScale)) / 1.2f);
+        float vol = Mathf.Max(.0001f, Save.Data.Music);
+        music.VolumeDb = Mathf.LinearToDb(vol * fade);
+        fading.VolumeDb = Mathf.LinearToDb(Mathf.Max(.0001f, vol * (1 - fade)));
+        if (fade >= 1) fading.Stop();
     }
 
     public static void Play(string name, float pitch = 1f)
     {
         var a = I;
-        if (a == null || Save.Data.Sfx <= 0) return;
+        if (a == null || Save.Data.Sfx <= 0 || !a.sounds.TryGetValue(name, out var list)) return;
         ulong now = Time.GetTicksMsec();
         if (a.last.TryGetValue(name, out var was) && now - was < 45) return; // stops combo noise walls
         a.last[name] = now;
         var v = a.voices[a.next = (a.next + 1) % a.voices.Length];
-        v.Stream = a.sounds[name];
+        v.Stream = list[GD.RandRange(0, list.Count - 1)];
         v.PitchScale = pitch * (0.95f + GD.Randf() * 0.1f);
-        v.VolumeDb = Mathf.LinearToDb(Save.Data.Sfx);
+        v.VolumeDb = Mathf.LinearToDb(Save.Data.Sfx) - (name is "swing" or "jump" or "ui" ? 5 : 0);
         v.Play();
     }
 
+    /// Cross-fades to another loop.
     public static void Music(string name)
     {
         var a = I;
         if (a == null) return;
-        a.music.VolumeDb = Mathf.LinearToDb(Mathf.Max(0.0001f, Save.Data.Music));
-        if (a.track == name && a.music.Playing) return;
+        if (a.track == name && a.music.Playing) { a.music.VolumeDb = Mathf.LinearToDb(Mathf.Max(.0001f, Save.Data.Music)); return; }
         a.track = name;
-        a.music.Stream = a.sounds[name];
+        (a.music, a.fading) = (a.fading, a.music);
+        a.music.Stream = a.tracks[name];
+        a.music.VolumeDb = -60;
         a.music.Play();
+        a.fade = 0;
     }
 }
