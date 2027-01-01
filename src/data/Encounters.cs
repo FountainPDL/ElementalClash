@@ -14,6 +14,11 @@ public record Encounter(string Title, int Arena, Foe[][] Waves, Line[] Intro)
     public float Power { get; init; } = 1;
     public float TimeLimit { get; init; }
     public int Floor { get; init; }
+    /// Versus only: your fighters, the health rule for both sides and how well the rival plays (0-2).
+    public int[] Own { get; init; }
+    public HealthRule Rule { get; init; }
+    public int Skill { get; init; } = 1;
+    public bool Duel => Own is { Length: 1 };
 }
 
 public static class Encounters
@@ -61,19 +66,21 @@ public static class Encounters
     static Foe[][] Rounds(params int[] sizes) => System.Array.ConvertAll(sizes, n => { var w = new Foe[n]; System.Array.Fill(w, Foe.Clone); return w; });
     static string Name(int fighter) => Fighters.All[fighter].Name;
 
-    /// One on one against up to three chosen rivals.
-    public static Encounter Versus(int[] rivals, int arena, float power) =>
-        new("Free Battle", arena, Rounds(System.Array.ConvertAll(rivals, _ => 1)), Say($"Your challenger: {Name(rivals[0])}.")) { Rivals = rivals, Power = power };
+    /// A match against computer-controlled fighters: one on one, or a team against a team.
+    public static Encounter Versus(int[] own, int[] rivals, int arena, int skill, HealthRule rule) =>
+        new("Free Battle", arena, System.Array.Empty<Foe[]>(), Say($"Your challenger: {Name(rivals[0])}.")) { Own = own, Rivals = rivals, Skill = skill, Rule = rule };
 
     public static readonly string[] CupRounds = { "Quarter-final", "Semi-final", "Final" };
 
-    public static Encounter Tournament(int round, System.Random r)
+    /// Each round's opponent plays better. The team cup shares one bar per side.
+    public static Encounter Tournament(int round, System.Random r, int[] own)
     {
-        var sizes = round == 0 ? new[] { 1 } : round == 1 ? new[] { 1, 1 } : new[] { 1, 2 };
-        int total = round == 0 ? 1 : round == 1 ? 2 : 3;
-        var rivals = new int[total];
-        for (int i = 0; i < total; i++) rivals[i] = r.Next(Fighters.All.Length);
-        return new(CupRounds[round], r.Next(Arenas.All.Length), Rounds(sizes), Say($"{CupRounds[round]}. {Name(rivals[0])} steps forward.")) { Rivals = rivals, Power = .8f + round * .15f, Floor = round };
+        var rivals = new int[own.Length];
+        var pool = new List<int>();
+        for (int i = 0; i < Fighters.All.Length; i++) pool.Add(i);
+        for (int i = 0; i < rivals.Length; i++) { int k = r.Next(pool.Count); rivals[i] = pool[k]; pool.RemoveAt(k); }
+        return new(CupRounds[round], r.Next(Arenas.All.Length), System.Array.Empty<Foe[]>(), Say($"{CupRounds[round]}. {Name(rivals[0])} steps forward."))
+            { Own = own, Rivals = rivals, Skill = round, Floor = round, Rule = own.Length == 1 ? HealthRule.Separate : HealthRule.Shared };
     }
 
     public const int Floors = 12;

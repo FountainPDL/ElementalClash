@@ -5,6 +5,21 @@ public partial class Fighter : Actor
     public FighterDef Def;
     public int Index;
     public Rig Rig, Puppet;
+    public Side Side;
+    /// Null for the fighter under your thumbs; set for a computer-controlled rival.
+    public Brain Brain;
+    public int Level = 1;
+    /// Versus fights give both sides a deeper health bar; difficulty scales a rival's damage.
+    public float HpScale = 1, DamageScale = 1;
+    /// Counts attacks started, so an opponent can react once to each.
+    public int ActionId { get; private set; }
+    float hp = 100, maxHp = 100;
+    int ultimateId;
+    public override float Hp { get => Side?.Pool?.Hp ?? hp; set { if (Side?.Pool != null) Side.Pool.Hp = value; else hp = value; } }
+    public override float MaxHp { get => Side?.Pool?.Max ?? maxHp; set { if (Side?.Pool != null) Side.Pool.Max = value; else maxHp = value; } }
+    public float Reach => Def.Combo[0].Reach;
+    /// This fighter's own health, whether or not a team bar is standing in for it.
+    public float OwnMaxHp => maxHp;
     public float Energy, Awaken, AwakenTime, SkillCd, AssistCd, DodgeCd, Shield, Invulnerable;
     float actionT, actionEnd, hitAt, comboReset, dodgeT, sinceDodge = 9, charge, empowered;
     int combo;
@@ -18,14 +33,18 @@ public partial class Fighter : Actor
     float blockT;
     public bool Awakened => AwakenTime > 0;
     public bool Busy => current != null;
-    public float Power => (1 + (Save.Level(Index) - 1) * .03f) * (Awakened ? Def.AwakenDamage : 1) * (empowered > 0 ? 1.3f : 1);
+    public float Power => (1 + (Level - 1) * .03f) * DamageScale * (Awakened ? Def.AwakenDamage : 1) * (empowered > 0 ? 1.3f : 1);
 
     public override void _Ready()
     {
-        Hp = MaxHp = Def.Hp * (1 + (Save.Level(Index) - 1) * .03f);
+        maxHp = hp = Def.Hp * (1 + (Level - 1) * .03f) * HpScale;
+        Element = Def.Element;
         Weight = Def.Bulk;
         Collider(.42f * Def.Bulk, 1.85f * Def.Height);
         AddChild(Rig = MakeRig());
+        // A red ring marks the rival, even in a mirror match.
+        if (!Friendly)
+            AddChild(new MeshInstance3D { Mesh = new TorusMesh { InnerRadius = .62f, OuterRadius = .7f, Rings = 32, RingSegments = 4 }, MaterialOverride = Vfx.Glow(new Color(1, .22f, .16f, .9f)), Position = Vector3.Up * .05f });
     }
 
     string Model => Def.Element.ToString().ToLowerInvariant();
@@ -41,7 +60,7 @@ public partial class Fighter : Actor
     {
         Visible = !benched;
         ProcessMode = benched ? ProcessModeEnum.Disabled : ProcessModeEnum.Inherit;
-        CollisionLayer = benched ? 0u : 2u;
+        CollisionLayer = benched ? 0u : Friendly ? 2u : 4u;
         if (benched) { Blocking = false; current = null; charging = false; dodgeT = 0; Frozen = Rooted = Slowed = Burning = Stun = 0; Rig?.CancelAttack(); }
     }
 
@@ -58,7 +77,7 @@ public partial class Fighter : Actor
         if (Visible) B.Vfx.Number(Center + Vector3.Up, "+" + Mathf.RoundToInt(v), new Color("70ff90"));
     }
 
-    public void Xp(int v) { if (B.Mode != Mode.Training) Save.Data.Xp[Index] += v; }
+    public void Xp(int v) { if (Friendly && B.Mode != Mode.Training) Save.Data.Xp[Index] += v; }
 
     // ---------- defence ----------
     protected override bool Evade(in Dmg d)
@@ -73,7 +92,7 @@ public partial class Fighter : Actor
             B.Say("PARRY", Colors.White);
             B.Vfx.Dome(Center, Colors.White, 1.8f, .3f);
             B.Vfx.Sparks(Center + Facing * .7f, Colors.White);
-            B.Slow(.3f, .35f);
+            if (Friendly) B.Slow(.3f, .35f);
             Audio.Play("parry");
             if (d.Source != null && !d.Source.Dead && d.Source.Position.DistanceTo(Position) < 6)
                 d.Source.TakeHit(new Dmg { Amount = 8 * Power, Element = Def.Element, From = Position, Poise = 45, Knock = 8, Source = this, NoReact = true });
@@ -84,8 +103,7 @@ public partial class Fighter : Actor
         {
             empowered = 3;
             Energy = Mathf.Min(100, Energy + 12);
-            B.Say("PERFECT DODGE", Def.Color);
-            B.Slow(.35f, .5f);
+            if (Friendly) { B.Say("PERFECT DODGE", Def.Color); B.Slow(.35f, .5f); }
             Audio.Play("react", 1.2f);
             // Water, Light and Darkness counter instead of just evading.
             if (d.Source != null && !d.Source.Dead && Def.Element is Element.Water or Element.Light or Element.Darkness)
@@ -140,7 +158,9 @@ public partial class Fighter : Actor
         Audio.Play("hurt");
         if (d.Heavy) Rig.Hurt();
         Awaken = Mathf.Min(100, Awaken + amount * .5f);
-        Invulnerable = .25f;
+        // Rivals recover sooner so that your strings connect.
+        Invulnerable = Friendly ? .25f : .08f;
+        Side.Taken += amount;
         bool armoured = Def.Bulk > 1.2f || Awakened;
         if (d.Heavy && !armoured) { current = null; charging = false; Rig.CancelAttack(); Stun = .35f; }
         if (d.Heavy) B.Camera.Kick(.3f);
@@ -152,7 +172,7 @@ public partial class Fighter : Actor
     // ---------- commands ----------
     public void Press()
     {
-        if (B.Clashing) { B.ClashTap(); return; }
+        if (B.Clashing) { if (Friendly) B.ClashTap(); return; }
         if (Disabled || Dead || dodgeT > 0 || Blocking) return;
         if (current != null || lockT > .1f) { buffered = true; return; }
         Attack();
@@ -163,11 +183,22 @@ public partial class Fighter : Actor
     bool dodgeQueued;
     static float Rand(float a, float b) => (float)GD.RandRange(a, b);
 
-    Enemy Aim(float range)
+    /// Where the controller wants to walk, in world space.
+    Vector3 Wish
     {
-        var stick = B.Game.Hud.Stick;
-        Vector3? prefer = stick.Length() > .3f ? new Vector3(stick.X, 0, stick.Y).Rotated(Vector3.Up, B.Camera.Yaw).Normalized() : Facing;
-        var e = B.Nearest(Position, range, prefer);
+        get
+        {
+            if (Brain != null) return Brain.Move;
+            var s = B.Game.Hud.Stick;
+            return new Vector3(s.X, 0, s.Y).Rotated(Vector3.Up, B.Camera.Yaw);
+        }
+    }
+
+    Actor Aim(float range)
+    {
+        var wish = Wish;
+        Vector3? prefer = wish.Length() > .3f ? wish.Normalized() : Facing;
+        var e = B.Nearest(Position, range, prefer, Friendly);
         if (e != null) Face(e.Position - Position);
         return e;
     }
@@ -194,8 +225,9 @@ public partial class Fighter : Actor
     {
         float speed = Awakened ? Def.AwakenSpeed : 1;
         current = h;
+        ActionId++;
         // Close a short gap automatically so swings connect instead of whiffing just out of range.
-        var mark = B.Nearest(Position, h.Reach + 3.2f);
+        var mark = B.Nearest(Position, h.Reach + 3.2f, null, Friendly);
         float gap = mark == null ? 0 : new Vector2(mark.Position.X - Position.X, mark.Position.Z - Position.Z).Length() - mark.Radius - h.Reach * .6f;
         homing = gap > 0 ? Mathf.Min(16, gap / Mathf.Max(.08f, h.Startup)) : 0;
         actionT = 0; hitAt = h.Startup / speed; actionEnd = hitAt + h.Recover / speed; hitDone = false;
@@ -212,12 +244,12 @@ public partial class Fighter : Actor
         if (Awakened && Def.Element == Element.Fire) d.Burn = 3;
         if (Awakened && Def.Element == Element.Ice) { d.Slow = 3; if (heavy) d.Freeze = 1.5f; }
         if (airAttack) { d.Heavy = heavy = true; }
-        int n = B.Area(Position, reach, d, true, Facing, h.Arc);
+        int n = B.Area(Position, reach, d, Friendly, Facing, h.Arc);
         B.Vfx.Slash(Center, Rotation.Y, reach, new Color(c.Lightened(.2f), .85f), h.Swing switch { Swing.Overhead => 1.4f, Swing.Left => -.35f, Swing.Right => .35f, _ => 0 });
         if (h.Arc <= -1) B.Vfx.Shockwave(Position, reach, c);
         if (Def.Element == Element.Ice && h.Swing == Swing.Spin) Spikes(reach * .8f, 8);
         if (n == 0) return;
-        for (int i = 0; i < n; i++) B.CountHit();
+        for (int i = 0; i < n; i++) B.CountHit(Side);
         Energy = Mathf.Min(100, Energy + 4 + n * 2);
         Awaken = Mathf.Min(100, Awaken + 2 + n);
         HitStop = heavy ? .08f : .035f;
@@ -229,13 +261,13 @@ public partial class Fighter : Actor
                 case Element.Darkness: Heal(1.5f * n); break;
                 case Element.Nature: Heal(n); break;
                 case Element.Lightning:
-                    var t = B.Nearest(Position, 9);
+                    var t = B.Nearest(Position, 9, null, Friendly);
                     if (t != null) { B.Vfx.Bolt(Center, t.Center, c); t.TakeHit(new Dmg { Amount = 4 * Power, Element = Def.Element, From = Position, NoReact = true }); }
                     break;
-                case Element.Earth when heavy: B.Vfx.Shockwave(Position, 5, c); B.Area(Position, 5, new Dmg { Amount = 14, Element = Def.Element, From = Position, Knock = 6, NoReact = true }, true); break;
-                case Element.Light when heavy: B.Shoot(Center, Facing, 22, .7f, new Dmg { Amount = 18 * Power, Element = Def.Element, Source = this }, true, true); break;
-                case Element.Metal: B.Pull(Position + Facing * 2, 5, true, 6); break;
-                case Element.Void: B.Pull(Position + Facing * 2.5f, 7, true, 8); break;
+                case Element.Earth when heavy: B.Vfx.Shockwave(Position, 5, c); B.Area(Position, 5, new Dmg { Amount = 14, Element = Def.Element, From = Position, Knock = 6, NoReact = true }, Friendly); break;
+                case Element.Light when heavy: B.Shoot(Center, Facing, 22, .7f, new Dmg { Amount = 18 * Power, Element = Def.Element, Source = this }, Friendly, true); break;
+                case Element.Metal: B.Pull(Position + Facing * 2, 5, Friendly, 6); break;
+                case Element.Void: B.Pull(Position + Facing * 2.5f, 7, Friendly, 8); break;
             }
     }
 
@@ -261,13 +293,13 @@ public partial class Fighter : Actor
         if (Stun > 0 || Rooted > 0)
         {
             // Escape: spend energy to substitute out of a hold.
-            if (Energy < 25) { B.Say("Need 25 energy to escape", Colors.Gray); return; }
+            if (Energy < 25) { if (Friendly) B.Say("Need 25 energy to escape", Colors.Gray); return; }
             Energy -= 25; Stun = 0; Rooted = 0;
             B.Vfx.Pillar(Position, .8f, 2.5f, Def.Color);
             B.Say("ESCAPE", Def.Color);
         }
-        var s = B.Game.Hud.Stick;
-        dodgeDir = s.Length() > .2f ? new Vector3(s.X, 0, s.Y).Rotated(Vector3.Up, B.Camera.Yaw).Normalized() : Facing;
+        var wish = Wish;
+        dodgeDir = wish.Length() > .2f ? wish.Normalized() : Facing;
         Face(dodgeDir);
         current = null; charging = false; buffered = false; lockT = 0; Blocking = false; dodgeQueued = false;
         Rig.CancelAttack();
@@ -284,12 +316,11 @@ public partial class Fighter : Actor
         Stun = Frozen = Rooted = 0;
         Invulnerable = 1;
         Rig.Aura(Def.Color, Model);
-        B.CutIn = Def.Awaken.ToUpper(); B.CutInColor = Def.Color; B.CutInTime = 1.2f;
+        B.Announce(Def.Awaken, this, 1.2f);
         B.Vfx.Pillar(Position, 1.6f, 7, Def.Color, .8f);
         B.Vfx.Shockwave(Position, 6, Def.Color);
-        B.Area(Position, 4, new Dmg { Amount = 10, Element = Def.Element, From = Position, Knock = 10, NoReact = true }, true);
-        B.Camera.Orbit(Position, 1f);
-        if (Save.Data.Cinematics) B.Slow(.3f, .8f);
+        B.Area(Position, 4, new Dmg { Amount = 10, Element = Def.Element, From = Position, Knock = 10, NoReact = true }, Friendly);
+        if (Friendly) { B.Camera.Orbit(Position, 1f); if (Save.Data.Cinematics) B.Slow(.3f, .8f); }
         Audio.Play("awaken");
     }
 
@@ -302,7 +333,7 @@ public partial class Fighter : Actor
         {
             if (Dead) return;
             B.Vfx.Shockwave(Position, 3, Def.Color);
-            B.Area(Position, 3, new Dmg { Amount = 14 * Power, Element = Def.Element, From = Position, Knock = 4, Poise = 15, Source = this }, true);
+            B.Area(Position, 3, new Dmg { Amount = 14 * Power, Element = Def.Element, From = Position, Knock = 4, Poise = 15, Source = this }, Friendly);
         });
     }
 
@@ -322,6 +353,7 @@ public partial class Fighter : Actor
         at.Y = 0;
         var c = Def.Color;
         SkillCd = Def.SkillCd * (Awakened ? .7f : 1);
+        ActionId++;
         current = null; charging = false; buffered = false;
         if (e != null) Face(at - Position);
         // Dashing techniques release at once; the rest wait for the animation's release pose.
@@ -335,19 +367,19 @@ public partial class Fighter : Actor
         B.After(release, () => { if (!Dead && Visible) CastSkill(e, at); });
     }
 
-    void CastSkill(Enemy e, Vector3 at)
+    void CastSkill(Actor e, Vector3 at)
     {
         var c = Def.Color;
-        if (e != null && !IsInstanceValid(e)) e = null;
+        if (e != null && (!IsInstanceValid(e) || e.Dead)) e = null;
         switch (Def.Element)
         {
             case Element.Fire:
                 Knock = Facing * 24; Invulnerable = .3f;
-                for (int i = 1; i <= 3; i++) B.After(i * .08f, () => { B.Vfx.Flames(Position, c, .8f, 6, .55f, .34f); B.Vfx.Scorch(Position, c, 1.8f, 2); var d = Make(16); d.Burn = 3; d.Heavy = true; B.Area(Position, 2.6f, d, true); });
+                for (int i = 1; i <= 3; i++) B.After(i * .08f, () => { B.Vfx.Flames(Position, c, .8f, 6, .55f, .34f); B.Vfx.Scorch(Position, c, 1.8f, 2); var d = Make(16); d.Burn = 3; d.Heavy = true; B.Area(Position, 2.6f, d, Friendly); });
                 break;
             case Element.Water:
                 var wave = Make(30, 30, 9); wave.Slow = 2;
-                for (int i = -2; i <= 2; i++) B.Shoot(Center, Facing.Rotated(Vector3.Up, i * .16f), 14, .7f, Make(12, 12, 9) with { Slow = 2 }, true, true, .9f);
+                for (int i = -2; i <= 2; i++) B.Shoot(Center, Facing.Rotated(Vector3.Up, i * .16f), 14, .7f, Make(12, 12, 9) with { Slow = 2 }, Friendly, true, .9f);
                 B.Area(Position, 3.5f, wave, true, Facing, .2f);
                 B.Vfx.Wave(Position, c, 4.5f, 1.8f, .5f);
                 B.Vfx.Flames(Position + Facing * 2, c.Lightened(.4f), 1.6f, 4, .6f, .14f);
@@ -362,10 +394,10 @@ public partial class Fighter : Actor
                 B.Vfx.Scorch(Position, c, 2.4f, 2);
                 B.Vfx.Dome(Center, c, 2.6f, .3f);
                 var prev = Center; int n = 0;
-                foreach (var f in B.Foes(true)) if (f.Position.DistanceTo(Position) < 7 && n++ < 4) { B.Vfx.Bolt(prev, f.Center, c); prev = f.Center; f.TakeHit(Make(26, 20)); }
+                foreach (var f in B.Foes(Friendly)) if (f.Position.DistanceTo(Position) < 7 && n++ < 4) { B.Vfx.Bolt(prev, f.Center, c); prev = f.Center; f.TakeHit(Make(26, 20)); }
                 break;
             case Element.Ice:
-                for (int i = -3; i <= 3; i++) { var d = Make(11, 12, 2); d.Slow = 3; if (i == 0) d.Freeze = 2; B.Shoot(Center, Facing.Rotated(Vector3.Up, i * .13f), 20, .35f, d, true); }
+                for (int i = -3; i <= 3; i++) { var d = Make(11, 12, 2); d.Slow = 3; if (i == 0) d.Freeze = 2; B.Shoot(Center, Facing.Rotated(Vector3.Up, i * .13f), 20, .35f, d, Friendly); }
                 Shield = Mathf.Max(Shield, 20);
                 for (int i = 1; i <= 14; i++)
                 {
@@ -380,8 +412,8 @@ public partial class Fighter : Actor
                 for (int i = 0; i < 16; i++) B.Vfx.Erupt(at + new Vector3(0, 0, 1 + i % 3 * 1.1f).Rotated(Vector3.Up, i * 2.4f), c.Darkened(.35f), 1.2f + i % 3 * .5f, .7f, 3, i * .02f, false, .7f);
                 B.Vfx.Flames(at, c, 2.5f, 2, 1.1f, .12f);
                 var snare = Make(24, 20, 0); snare.Root = 3;
-                B.Area(at, 4, snare, true);
-                B.Hazard(at, 3.5f, 4, Make(5, 3, 0) with { NoReact = true }, true, .7f);
+                B.Area(at, 4, snare, Friendly);
+                B.Hazard(at, 3.5f, 4, Make(5, 3, 0) with { NoReact = true }, Friendly, .7f);
                 Heal(10);
                 break;
             case Element.Earth:
@@ -390,16 +422,16 @@ public partial class Fighter : Actor
                 for (int i = 1; i <= 4; i++)
                 {
                     int k = i;
-                    B.After(i * .09f, () => { var p = origin + dir * (k * 2.4f); for (int j = -1; j <= 1; j++) B.Vfx.Erupt(p + dir.Cross(Vector3.Up) * j * .9f, c, (1.4f + k * .45f) * (j == 0 ? 1 : .6f), .9f, 1.3f, 0, true);
-                        B.Vfx.Debris(p, c.Darkened(.3f), 6); B.Vfx.Scorch(p, c, 2, 2.5f); var d = Make(34, 45, 2); d.Launch = 10; d.Heavy = true; B.Area(p, 1.8f, d, true); B.Camera.Kick(.18f); });
+                    B.After(i * .09f, () => { var p = origin + dir * (k * 2.4f); for (int j = -1; j <= 1; j++) B.Vfx.Erupt(p + dir.Cross(Vector3.Up) * j * .9f, c, (1.4f + k * .45f) * (j == 0 ? 1 : .6f), .9f, 1.3f, 0, Friendly);
+                        B.Vfx.Debris(p, c.Darkened(.3f), 6); B.Vfx.Scorch(p, c, 2, 2.5f); var d = Make(34, 45, 2); d.Launch = 10; d.Heavy = true; B.Area(p, 1.8f, d, Friendly); B.Camera.Kick(.18f); });
                 }
                 break;
             case Element.Wind:
                 B.Vfx.Cyclone(at, c, 2.6f, 6, 2.3f);
                 B.AddZone(at, 5, 2.2f, .3f, z =>
                 {
-                    B.Pull(z.At, 7, true, 8);
-                    B.Area(z.At, 3, Make(8, 6, 0) with { Launch = 6, From = z.At }, true);
+                    B.Pull(z.At, 7, Friendly, 8);
+                    B.Area(z.At, 3, Make(8, 6, 0) with { Launch = 6, From = z.At }, Friendly);
                 });
                 break;
             case Element.Light:
@@ -409,7 +441,7 @@ public partial class Fighter : Actor
                 B.Vfx.Line(Center, end, 1.3f, new Color(c, .35f), .6f);
                 for (int i = 1; i <= 6; i++) { var p = Position + Facing * (i * 2.6f); B.After(i * .025f, () => { B.Vfx.Dome(p + Vector3.Up, c, 1.3f, .35f); B.Vfx.Sparks(p, Colors.White); }); }
                 B.Camera.Kick(.25f);
-                foreach (var f in B.Foes(true))
+                foreach (var f in B.Foes(Friendly))
                 {
                     var to = f.Position - Position; to.Y = 0;
                     float along = to.Dot(Facing);
@@ -427,25 +459,25 @@ public partial class Fighter : Actor
                 }
                 B.Vfx.Sigil(at, c, 3.2f, 1.3f);
                 B.Vfx.Flames(at, c.Darkened(.6f), 2.2f, 2.5f, 1f, .45f, false);
-                B.Hazard(at, 3, 1.6f, Make(5, 4, 0) with { Slow = 1.5f, NoReact = true }, true, .4f);
-                B.After(.8f, () => { B.Vfx.Dome(at + Vector3.Up, c, 4, .5f); B.Vfx.Scorch(at, c, 3); for (int i = 0; i < 8; i++) B.Vfx.Erupt(at + new Vector3(0, 0, 2).Rotated(Vector3.Up, i * .785f), c.Darkened(.5f), 2.2f, .5f, .9f, 0, false, .5f); B.Area(at, 3.6f, Make(42, 30) with { From = at, Heavy = true }, true); });
+                B.Hazard(at, 3, 1.6f, Make(5, 4, 0) with { Slow = 1.5f, NoReact = true }, Friendly, .4f);
+                B.After(.8f, () => { B.Vfx.Dome(at + Vector3.Up, c, 4, .5f); B.Vfx.Scorch(at, c, 3); for (int i = 0; i < 8; i++) B.Vfx.Erupt(at + new Vector3(0, 0, 2).Rotated(Vector3.Up, i * .785f), c.Darkened(.5f), 2.2f, .5f, .9f, 0, false, .5f); B.Area(at, 3.6f, Make(42, 30) with { From = at, Heavy = true }, Friendly); });
                 break;
             case Element.Void:
                 // A singularity drags foes in, then collapses.
                 B.Vfx.Burst(Vfx.Ball, at + Vector3.Up, new Color(.08f, 0, .15f, .95f), .5f, 1.6f, 1f);
                 B.Vfx.Gather(at + Vector3.Up, c, 1f, 5);
                 B.Vfx.Sigil(at, c, 4, 1.2f);
-                B.AddZone(at, 6, 1f, .2f, z => { B.Vfx.Shockwave(z.At, 2.5f, c); B.Pull(z.At, 8, true, 12); });
-                B.After(1f, () => { B.Vfx.Dome(at + Vector3.Up, c, 5, .55f); B.Vfx.Scorch(at, c, 3.5f); B.Vfx.Debris(at, c.Darkened(.6f), 14); B.Area(at, 4, Make(50, 45, 9) with { From = at, Heavy = true }, true); B.Camera.Kick(.3f); });
+                B.AddZone(at, 6, 1f, .2f, z => { B.Vfx.Shockwave(z.At, 2.5f, c); B.Pull(z.At, 8, Friendly, 12); });
+                B.After(1f, () => { B.Vfx.Dome(at + Vector3.Up, c, 5, .55f); B.Vfx.Scorch(at, c, 3.5f); B.Vfx.Debris(at, c.Darkened(.6f), 14); B.Area(at, 4, Make(50, 45, 9) with { From = at, Heavy = true }, Friendly); B.Camera.Kick(.3f); });
                 break;
             case Element.Metal:
                 var front = Position + Facing * 2.2f;
-                B.Pull(front, 10, true, 16);
+                B.Pull(front, 10, Friendly, 16);
                 B.Vfx.Shockwave(front, 6, c);
                 B.Vfx.Sigil(front, c, 3.5f, .9f);
                 for (int i = 0; i < 6; i++) B.Vfx.Fall(front + new Vector3(0, 0, 2.2f).Rotated(Vector3.Up, i * 1.047f), c, 1.8f, .12f + i * .035f);
                 Shield = Mathf.Max(Shield, 25);
-                B.After(.4f, () => { B.Vfx.Shockwave(front, 3.5f, c); B.Vfx.Sparks(front + Vector3.Up, c); B.Vfx.Dome(front + Vector3.Up, c, 3.5f, .35f); B.Vfx.Scorch(front, c, 3); B.Vfx.Debris(front, new Color("5a6070"), 12); B.Area(front, 3.5f, Make(44, 60, 7) with { Heavy = true }, true); B.Camera.Kick(.3f); Audio.Play("heavy"); });
+                B.After(.4f, () => { B.Vfx.Shockwave(front, 3.5f, c); B.Vfx.Sparks(front + Vector3.Up, c); B.Vfx.Dome(front + Vector3.Up, c, 3.5f, .35f); B.Vfx.Scorch(front, c, 3); B.Vfx.Debris(front, new Color("5a6070"), 12); B.Area(front, 3.5f, Make(44, 60, 7) with { Heavy = true }, Friendly); B.Camera.Kick(.3f); Audio.Play("heavy"); });
                 break;
         }
     }
@@ -456,30 +488,41 @@ public partial class Fighter : Actor
         Energy = 0;
         current = null; charging = false;
         Aim(20);
-        if (B.TryClash(this)) { Rig.Cast(3.5f); return; }
-        Invulnerable = 2.2f;
+        ActionId++;
+        if (Friendly && B.TryClash(this)) { Rig.Cast(3.5f); return; }
+        Invulnerable = Friendly ? 2.2f : .6f;
         buffered = false;
         var c = Def.Color;
-        B.CutIn = Def.Burst.ToUpper(); B.CutInColor = c; B.CutInTime = 1.3f;
+        B.Announce(Def.Burst, this, 1.3f);
         Audio.Play("burst");
         B.Vfx.Pillar(Position, 1.2f, 6, c, .8f);
-        bool cine = Save.Data.Cinematics;
+        bool cine = Save.Data.Cinematics && Friendly;
         if (cine) { B.Camera.Orbit(Position, 1.3f); B.Slow(.2f, .9f); }
         float release = cine ? .28f : .3f;
+        if (!Friendly)
+        {
+            // A rival's ultimate takes a moment, which is your chance to dash clear or answer with your own.
+            release = 1.1f;
+            ChargingUltimate = true;
+            B.Say("Ultimate incoming - BURST to clash!", Colors.Red);
+        }
         Rig.Perform("burst", release, release + .75f);
         lockT = release + .5f;
         B.Vfx.Sigil(Position, c, 3.2f, release + .6f);
         B.Vfx.Gather(Center, c, release, 4.5f);
         B.Vfx.Flames(Position, c, 1f, 4, .5f, .18f);
-        B.After(release, Unleash);
+        int id = ++ultimateId;
+        B.After(release, () => { if (id == ultimateId && !Dead && Visible) { ChargingUltimate = false; Unleash(); } });
     }
+
+    public override void CancelUltimate() { ChargingUltimate = false; ultimateId++; lockT = 0; }
 
     void Unleash()
     {
         var c = Def.Color;
         var big = Make(Def.Combo[0].Damage > 15 ? 110 : 95, 80, 8);
         big.Heavy = true;
-        var at = B.Nearest(Position, 14)?.Position ?? Position;
+        var at = B.Nearest(Position, 14, null, Friendly)?.Position ?? Position;
         at.Y = 0;
         B.Camera.Kick(.7f);
         if (at.DistanceTo(Position) > .5f) Face(at - Position);
@@ -489,18 +532,18 @@ public partial class Fighter : Actor
         {
             case Element.Fire:
                 for (int i = 0; i < 10; i++) { var p = at + new Vector3(0, 0, 2 + i % 3 * 2.2f).Rotated(Vector3.Up, i * 1.3f); B.After(i * .06f, () => { B.Vfx.Pillar(p, 1.3f, 7, c, .6f); B.Vfx.Flames(p, c, .6f, 9, .7f, .28f); B.Vfx.Debris(p, new Color("40221a"), 4); B.Vfx.Scorch(p, c, 2, 3); }); }
-                big.Burn = 6; B.Vfx.Pillar(at, 3.5f, 9, c, .7f); B.Vfx.Flames(at, new Color("ff8a10"), 2f, 12, 1f, .36f); B.Vfx.Dome(at, c, 10, .7f); B.Area(at, 9, big, true);
+                big.Burn = 6; B.Vfx.Pillar(at, 3.5f, 9, c, .7f); B.Vfx.Flames(at, new Color("ff8a10"), 2f, 12, 1f, .36f); B.Vfx.Dome(at, c, 10, .7f); B.Area(at, 9, big, Friendly);
                 break;
             case Element.Water:
                 for (int i = 0; i < 4; i++) { float r = 3 + i * 2.6f; B.After(i * .12f, () => { B.Vfx.Shockwave(at, r, c); B.Vfx.Wave(at, c, r + 1.5f, 3.4f - r * .15f, .7f); B.Vfx.Flames(at, c.Lightened(.5f), r * .5f, 7, .7f, .14f); }); }
-                big.Knock = 14; B.Area(at, 11, big, true);
-                foreach (var t in B.Team) t.Heal(30);
+                big.Knock = 14; B.Area(at, 11, big, Friendly);
+                B.HealTeam(Side, 30);
                 break;
             case Element.Lightning:
                 for (int i = 0; i < 8; i++)
                     B.After(i * .12f, () =>
                     {
-                        foreach (var f in B.Foes(true)) { B.Vfx.Bolt(f.Center + Vector3.Up * 9, f.Center, c); f.TakeHit(Make(big.Amount / 7, 12, 0) with { Heavy = true }); }
+                        foreach (var f in B.Foes(Friendly)) { B.Vfx.Bolt(f.Center + Vector3.Up * 9, f.Center, c); f.TakeHit(Make(big.Amount / 7, 12, 0) with { Heavy = true }); }
                         for (int j = 0; j < 2; j++)
                         {
                             var p = at + new Vector3(0, 0, Rand(1, 8)).Rotated(Vector3.Up, Rand(0, 6.3f));
@@ -513,7 +556,7 @@ public partial class Fighter : Actor
             case Element.Ice:
                 for (int i = 0; i < 40; i++) B.Vfx.Erupt(at + new Vector3(0, 0, 2 + i % 4 * 2.2f).Rotated(Vector3.Up, i * .8f), c, 1.4f + i % 4 * .8f, .7f + i % 3 * .25f, 2.6f, i % 4 * .09f);
                 B.Vfx.Erupt(at, c.Lightened(.3f), 7, 2.2f, 2.8f, 0, false, .05f); B.Vfx.Dome(at, Colors.White, 11, .8f);
-                big.Freeze = 4; B.Vfx.Shockwave(at, 10, c); B.Area(at, 10, big, true);
+                big.Freeze = 4; B.Vfx.Shockwave(at, 10, c); B.Area(at, 10, big, Friendly);
                 break;
             case Element.Nature:
                 for (int i = 0; i < 30; i++) B.Vfx.Erupt(at + new Vector3(0, 0, 1.5f + i % 5 * 1.6f).Rotated(Vector3.Up, i * 2.4f), c.Darkened(.3f), 1.5f + i % 3, .9f, 3.2f, i * .015f, false, .6f);
@@ -521,14 +564,14 @@ public partial class Fighter : Actor
                 B.Vfx.Flames(at + Vector3.Up * 5, new Color("ff9ad8"), 2.5f, 2, 1.8f, .3f);
                 B.Vfx.Cyclone(at, c.Lightened(.2f), 4, 5, 1.6f);
                 B.Vfx.Burst(Vfx.Ball, at + Vector3.Up * 2, new Color("ff9ad8"), .5f, 4, .8f);
-                big.Root = 4; B.Area(at, 9, big, true);
-                foreach (var t in B.Team) t.Heal(35);
+                big.Root = 4; B.Area(at, 9, big, Friendly);
+                B.HealTeam(Side, 35);
                 break;
             case Element.Earth:
                 B.Vfx.Pillar(at, 3, 8, c, .8f);
-                for (int i = 0; i < 16; i++) B.Vfx.Erupt(at + new Vector3(0, 0, 3 + i % 2 * 3.5f).Rotated(Vector3.Up, i * Mathf.Tau / 16), c, 2.4f + i % 3, 1.3f, 2.4f, i % 2 * .12f, true);
-                B.Vfx.Erupt(at, c, 6, 2.6f, 2.4f, 0, true); B.Vfx.Debris(at, c.Darkened(.3f), 30, 11, .55f); B.Vfx.Wave(at, c, 11, 1.6f, .7f);
-                big.Launch = 13; big.Poise = 200; B.Area(at, 9, big, true);
+                for (int i = 0; i < 16; i++) B.Vfx.Erupt(at + new Vector3(0, 0, 3 + i % 2 * 3.5f).Rotated(Vector3.Up, i * Mathf.Tau / 16), c, 2.4f + i % 3, 1.3f, 2.4f, i % 2 * .12f, Friendly);
+                B.Vfx.Erupt(at, c, 6, 2.6f, 2.4f, 0, Friendly); B.Vfx.Debris(at, c.Darkened(.3f), 30, 11, .55f); B.Vfx.Wave(at, c, 11, 1.6f, .7f);
+                big.Launch = 13; big.Poise = 200; B.Area(at, 9, big, Friendly);
                 Shield = 60;
                 break;
             case Element.Wind:
@@ -537,37 +580,37 @@ public partial class Fighter : Actor
                 B.AddZone(center, 8, 2.8f, .35f, z =>
                 {
                     B.Vfx.Shockwave(z.At, 8, c);
-                    B.Pull(z.At, 12, true, 9);
-                    B.Area(z.At, 5, Make(big.Amount / 7, 14, 0) with { Launch = 7, From = z.At }, true);
+                    B.Pull(z.At, 12, Friendly, 9);
+                    B.Area(z.At, 5, Make(big.Amount / 7, 14, 0) with { Launch = 7, From = z.At }, Friendly);
                 });
                 break;
             case Element.Light:
                 int count = 0;
-                foreach (var f in B.Foes(true)) { B.Vfx.Pillar(f.Position, 1.4f, 14, c, .7f); B.Vfx.Fall(f.Position, c, 3.5f, .1f, false); count++; }
+                foreach (var f in B.Foes(Friendly)) { B.Vfx.Pillar(f.Position, 1.4f, 14, c, .7f); B.Vfx.Fall(f.Position, c, 3.5f, .1f, false); count++; }
                 B.Vfx.Sigil(at, c, 9, 2);
                 for (int i = 0; i < 12; i++) { var p = at + new Vector3(0, 0, 3 + i % 2 * 3.5f).Rotated(Vector3.Up, i * .524f); B.Vfx.Fall(p, c, 2.6f, .12f + i * .035f, false); }
                 B.Vfx.Dome(at, c, 12, .9f);
-                big.Root = 2; B.Area(at, 12, big, true);
-                foreach (var t in B.Team) if (t != this) t.Energy = Mathf.Min(100, t.Energy + 30);
+                big.Root = 2; B.Area(at, 12, big, Friendly);
+                foreach (var t in Side.Team) if (t != this) t.Energy = Mathf.Min(100, t.Energy + 30);
                 break;
             case Element.Darkness:
-                B.Pull(at, 14, true, 18);
+                B.Pull(at, 14, Friendly, 18);
                 B.Vfx.Burst(Vfx.Ball, at + Vector3.Up * 2, new Color(.05f, 0, .1f, .9f), 7, .5f, .5f);
                 B.Vfx.Gather(at + Vector3.Up * 2, c, .5f, 8);
                 B.Vfx.Flames(at, new Color("140420"), 4, 3, 1.3f, .7f, false);
-                B.After(.5f, () => { B.Vfx.Burst(Vfx.Ball, at + Vector3.Up, new Color(c, .45f), .5f, 6, .4f); B.Vfx.Dome(at, c, 10, .8f); B.Vfx.Debris(at, new Color("1a0c2a"), 24, 10, .4f); for (int i = 0; i < 14; i++) B.Vfx.Erupt(at + new Vector3(0, 0, 3 + i % 2 * 3).Rotated(Vector3.Up, i * .45f), c.Darkened(.55f), 3 + i % 3, .7f, 1.6f, i * .012f, false, .6f); B.Vfx.Shockwave(at, 9, c); B.Area(at, 8, big with { Amount = big.Amount * 1.15f, From = at, Slow = 4 }, true); B.Camera.Kick(.6f); });
+                B.After(.5f, () => { B.Vfx.Burst(Vfx.Ball, at + Vector3.Up, new Color(c, .45f), .5f, 6, .4f); B.Vfx.Dome(at, c, 10, .8f); B.Vfx.Debris(at, new Color("1a0c2a"), 24, 10, .4f); for (int i = 0; i < 14; i++) B.Vfx.Erupt(at + new Vector3(0, 0, 3 + i % 2 * 3).Rotated(Vector3.Up, i * .45f), c.Darkened(.55f), 3 + i % 3, .7f, 1.6f, i * .012f, false, .6f); B.Vfx.Shockwave(at, 9, c); B.Area(at, 8, big with { Amount = big.Amount * 1.15f, From = at, Slow = 4 }, Friendly); B.Camera.Kick(.6f); });
                 break;
             case Element.Void:
                 B.Vfx.Burst(Vfx.Ball, at + Vector3.Up * 2, new Color(.02f, 0, .05f, .95f), 1, 4.5f, 1.3f);
                 B.AddZone(at, 12, 1.4f, .2f, z =>
                 {
                     B.Vfx.Shockwave(z.At, 9, c);
-                    B.Pull(z.At, 16, true, 14);
-                    B.Area(z.At, 5, Make(big.Amount / 14, 10, 0) with { From = z.At }, true);
+                    B.Pull(z.At, 16, Friendly, 14);
+                    B.Area(z.At, 5, Make(big.Amount / 14, 10, 0) with { From = z.At }, Friendly);
                 });
                 B.Vfx.Gather(at + Vector3.Up * 2, c, 1.4f, 10);
                 B.Vfx.Sigil(at, c, 8, 2);
-                B.After(1.45f, () => { B.Vfx.Dome(at + Vector3.Up, c, 13, .9f); B.Vfx.Dome(at + Vector3.Up, Colors.White, 7, .4f); B.Vfx.Debris(at, new Color("221038"), 30, 12, .45f); B.Vfx.Burst(Vfx.Ball, at + Vector3.Up, new Color(c, .4f), .5f, 7, .45f); B.Area(at, 9, big with { From = at, Slow = 4 }, true); B.Camera.Kick(.8f); Audio.Play("heavy", .5f); });
+                B.After(1.45f, () => { B.Vfx.Dome(at + Vector3.Up, c, 13, .9f); B.Vfx.Dome(at + Vector3.Up, Colors.White, 7, .4f); B.Vfx.Debris(at, new Color("221038"), 30, 12, .45f); B.Vfx.Burst(Vfx.Ball, at + Vector3.Up, new Color(c, .4f), .5f, 7, .45f); B.Area(at, 9, big with { From = at, Slow = 4 }, Friendly); B.Camera.Kick(.8f); Audio.Play("heavy", .5f); });
                 break;
             case Element.Metal:
                 for (int i = 0; i < 12; i++)
@@ -575,8 +618,8 @@ public partial class Fighter : Actor
                     var p = at + new Vector3(0, 0, i % 3 * 2.3f).Rotated(Vector3.Up, i * 2.1f);
                     B.Vfx.Fall(p, c, i % 4 == 0 ? 4 : 2.4f, i * .05f);
                 }
-                B.Pull(at, 10, true, 12);
-                B.After(.55f, () => { B.Vfx.Dome(at, c, 9, .6f); B.Vfx.Debris(at, new Color("5a6070"), 24, 10, .4f); B.Vfx.Shockwave(at, 8, c); B.Area(at, 8, big with { Poise = 250 }, true); B.Camera.Kick(.7f); Audio.Play("heavy", .6f); });
+                B.Pull(at, 10, Friendly, 12);
+                B.After(.55f, () => { B.Vfx.Dome(at, c, 9, .6f); B.Vfx.Debris(at, new Color("5a6070"), 24, 10, .4f); B.Vfx.Shockwave(at, 8, c); B.Area(at, 8, big with { Poise = 250 }, Friendly); B.Camera.Kick(.7f); Audio.Play("heavy", .6f); });
                 break;
         }
     }
@@ -585,19 +628,19 @@ public partial class Fighter : Actor
     {
         if (Dead) return;
         float dt = (float)delta;
+        Brain?.Think(dt);
         Invulnerable -= dt; DodgeCd -= dt; comboReset -= dt; empowered -= dt; lockT -= dt; sinceDodge += dt;
         if (HitStop > 0) { HitStop -= dt; return; }
         if (dodgeQueued && DodgeCd <= 0) Dodge();
-        var stick = B.Game.Hud.Stick;
-        var move = new Vector3(stick.X, 0, stick.Y).Rotated(Vector3.Up, B.Camera.Yaw);
+        var move = Wish;
         float speed = Def.Speed * (Awakened ? Def.AwakenSpeed : 1);
         var wanted = Vector3.Zero;
         // Blocking is held: it can cancel a swing's recovery, but not its wind-up.
-        bool raise = B.Game.Hud.BlockHeld && !Disabled && !Airborne && dodgeT <= 0 && lockT <= 0 && (current == null || hitDone);
+        bool raise = (Brain?.Block ?? B.Game.Hud.BlockHeld) && !Disabled && !Airborne && dodgeT <= 0 && lockT <= 0 && (current == null || hitDone);
         if (raise && !Blocking)
         {
             blockT = 0; current = null; charging = false; buffered = false; Rig.CancelAttack();
-            if (B.Nearest(Position, 8) is Enemy foe) Face(foe.Position - Position);
+            if (B.Nearest(Position, 8, null, Friendly) is Actor foe) Face(foe.Position - Position);
         }
         Blocking = raise;
         if (Blocking) blockT += dt; else Stamina = Mathf.Min(100, Stamina + dt * 26);
@@ -609,7 +652,7 @@ public partial class Fighter : Actor
         {
             actionT += dt;
             wanted = Facing * (actionT < hitAt + .02f ? Mathf.Max(current.Lunge, homing) : 0);
-            var near = B.Nearest(Position, 1.2f);
+            var near = B.Nearest(Position, 1.2f, null, Friendly);
             if (near != null) wanted = Vector3.Zero;
             if (!hitDone && actionT >= hitAt && (!airAttack || !Airborne)) { hitDone = true; Land(current); airAttack = false; }
             if (airAttack && actionT > 1) airAttack = false;
@@ -628,7 +671,7 @@ public partial class Fighter : Actor
         }
         Move(wanted, dt);
         if (Awakened && Def.Element == Element.Nature) Hp = Mathf.Min(MaxHp, Hp + dt * 3);
-        Rig.Tint(Frozen > 0 ? new Color(.6f, .9f, 1, .55f) : Shield > 0 ? new Color(Def.Color, .25f) : null);
+        Rig.Tint(Frozen > 0 ? new Color(.6f, .9f, 1, .55f) : Shield > 0 ? new Color(Def.Color, .25f) : !Friendly && Mark is Element m ? new Color(Fighters.Of(m).Color, .28f) : null);
         float run = current != null || dodgeT > 0 ? 0 : new Vector2(Velocity.X, Velocity.Z).Length() / Mathf.Max(1, speed);
         Rig.Animate(dt, run, Airborne, dodgeT > 0, charging, Blocking);
     }

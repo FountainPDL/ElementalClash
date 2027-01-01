@@ -108,7 +108,7 @@ public partial class Main : Node
         s.AddChild(logo);
         var menu = Ui.Column(
             Banner("ARCADE", "Fight your way through the realms", Arcade),
-            Banner("FREE BATTLE", "Pick your rivals", () => FighterSelect(Rivals, Title)),
+            Banner("FREE BATTLE", "1 vs 1 or 3 vs 3", () => FighterSelect(Rivals, Title)),
             Banner("GAME MODES", "Survival, trials, cups and more", Modes),
             Banner("TRAINING", "Learn every move", Guide),
             Banner("FIGHTERS", "Build your team of three", () => FighterSelect(() => StageSelect(Title, "DONE"), Title)),
@@ -132,11 +132,11 @@ public partial class Main : Node
         int stars = 0;
         foreach (var n in d.TrialStars) stars += n;
         grid.AddChild(Card("SURVIVAL", $"Endless waves  ·  best {d.BestWave}", () => FighterSelect(() => StageSelect(() => Start(Mode.Survival, null, Save.Data.Arena)), Modes)));
-        grid.AddChild(Card("TOURNAMENT", $"Three rounds to the cup  ·  won {d.CupsWon}", () => FighterSelect(() => Start(Mode.Tournament, Encounters.Tournament(0, dice), -1), Modes)));
+        grid.AddChild(Card("TOURNAMENT", $"Duel or team cup  ·  won {d.CupsWon}", Cups));
         grid.AddChild(Card("SPIRAL TRIAL", $"Timed floors  ·  {stars}/36 stars", Trials));
-        grid.AddChild(Card("ELEMENT DOMAINS", "One element, triple experience", Domains));
+        grid.AddChild(Card("ELEMENT DOMAINS", "One element  ·  growing bar", Domains));
         grid.AddChild(Card("TIME ATTACK", "Fell a boss as fast as you can", TimeAttack));
-        grid.AddChild(Card("BOSS RUSH", "Only the strongest", BossRush));
+        grid.AddChild(Card("BOSS RUSH", "Allies join mid-fight  ·  growing bar", BossRush));
         var lan = Card("LAN BATTLE", "Multiplayer  ·  coming soon", () => { });
         lan.Disabled = true;
         grid.AddChild(lan);
@@ -153,8 +153,26 @@ public partial class Main : Node
     void Rivals()
     {
         var s = Screen();
-        s.AddChild(new RivalSelect { Back = () => FighterSelect(Rivals, Title), Go = rivals => StageSelect(() =>
-            Start(Mode.Versus, Encounters.Versus(rivals, Save.Data.Arena, new[] { .75f, 1f, 1.4f }[Save.Data.Difficulty]), Save.Data.Arena)) });
+        s.AddChild(new RivalSelect { Back = () => FighterSelect(Rivals, Title), Go = (own, rivals) => StageSelect(() =>
+        {
+            var rule = own.Length == 1 ? HealthRule.Separate : (HealthRule)Save.Data.FreeRule;
+            Start(Mode.Versus, Encounters.Versus(own, rivals, Save.Data.Arena, Save.Data.Difficulty, rule), Save.Data.Arena);
+        }) });
+    }
+
+    void Cups()
+    {
+        var v = Body("TOURNAMENT");
+        v.Alignment = BoxContainer.AlignmentMode.Center;
+        Button Cup(string title, string note, Func<int[]> own)
+        {
+            var b = Card(title, note, () => FighterSelect(() => Start(Mode.Tournament, Encounters.Tournament(0, dice, own()), -1), Cups));
+            b.CustomMinimumSize = new Vector2(620, 92);
+            return b;
+        }
+        v.AddChild(Ui.Row(Cup("TEAM CUP", "3 vs 3  ·  each side shares one health bar", () => (int[])Save.Data.Team.Clone())));
+        v.AddChild(Ui.Row(Cup("DUEL CUP", "1 vs 1  ·  your team leader fights alone", () => new[] { Save.Data.Team[0] })));
+        v.AddChild(Ui.Row(Ui.Quick(Ui.Button("BACK", Modes, 220))));
     }
 
     void Trials()
@@ -362,7 +380,7 @@ public partial class Main : Node
         EndBattle();
         screen?.QueueFree();
         screen = null;
-        var card = new LoadingCard { Arena = arena, Title = encounter?.Title ?? mode.ToString() };
+        var card = new LoadingCard { Arena = arena, Own = encounter?.Own, Rivals = encounter?.Own == null ? null : encounter.Rivals, Title = encounter?.Title ?? mode.ToString() };
         loadLayer.AddChild(card);
         pendingFrames = 0;
         pending = () => { Begin(mode, encounter, arena); card.FadeAway(); };
@@ -437,7 +455,7 @@ public partial class Main : Node
         }
         if (won && mode == Mode.Tournament)
         {
-            if (encounter.Floor < 2) (following, followText) = (Encounters.Tournament(encounter.Floor + 1, dice), "NEXT: " + Encounters.CupRounds[encounter.Floor + 1]);
+            if (encounter.Floor < 2) (following, followText) = (Encounters.Tournament(encounter.Floor + 1, dice, encounter.Own), "NEXT: " + Encounters.CupRounds[encounter.Floor + 1]);
             else { d.CupsWon++; extra = "The cup is yours!"; }
         }
         if (won && mode == Mode.Domain)

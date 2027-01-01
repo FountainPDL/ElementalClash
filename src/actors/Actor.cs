@@ -14,7 +14,11 @@ public partial class Actor : CharacterBody3D
 {
     public Battle B;
     public bool Friendly, Dead, Flying, Boss;
-    public float Hp = 100, MaxHp = 100, Radius = .45f, Tall = 1.8f, Weight = 1f, PoiseMax = 40;
+    public virtual float Hp { get; set; } = 100;
+    public virtual float MaxHp { get; set; } = 100;
+    public Element Element;
+    public bool ChargingUltimate;
+    public float Radius = .45f, Tall = 1.8f, Weight = 1f, PoiseMax = 40;
     public float Frozen, Rooted, Slowed, Burning, Broken, Stun, HitStop, Poise, MarkTime;
     public Element? Mark;
     float burnTick, reactCd;
@@ -69,7 +73,7 @@ public partial class Actor : CharacterBody3D
             B.Vfx.Shockwave(Position, 3, Colors.White);
             B.Camera.Kick(.3f);
             Audio.Play("break", .8f);
-            if (!Friendly) { Stun = Mathf.Max(Stun, Boss ? 0 : .6f); Lose(12, Colors.Orange); if (Dead) return; }
+            if (this is Enemy) { Stun = Mathf.Max(Stun, Boss ? 0 : .6f); Lose(12, Colors.Orange); if (Dead) return; }
         }
         if (Position.Y <= 0 && VelY < 0) VelY = 0;
     }
@@ -83,6 +87,9 @@ public partial class Actor : CharacterBody3D
     protected virtual void Filter(ref Dmg d) { }
     protected virtual void Hurt(in Dmg d, float amount) { }
     protected virtual void Die() { }
+
+    /// A technique clash takes the place of a charged ultimate.
+    public virtual void CancelUltimate() => ChargingUltimate = false;
 
     public void Lose(float amount, Color c)
     {

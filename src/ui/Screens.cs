@@ -333,16 +333,27 @@ public partial class StageSelect : Control
     }
 }
 
-/// Free battle: tap up to three rivals in the order you want to face them.
+/// Free battle setup: one on one or team, the health rule, difficulty and who you face.
 public partial class RivalSelect : Control
 {
-    public Action<int[]> Go;
+    /// Your fighters, then the rival's.
+    public Action<int[], int[]> Go;
     public Action Back;
     readonly List<int> picked = new();
     readonly Button[] tiles = new Button[Fighters.All.Length];
     readonly Label[] badges = new Label[Fighters.All.Length];
-    Button next, difficulty;
+    Button next, difficulty, format, rule, mine;
+    Label hint;
     static readonly string[] Levels = { "EASY", "NORMAL", "HARD" };
+    static readonly string[] Rules = { "SEPARATE BARS", "SHARED BAR", "GROWING BAR" };
+    static readonly string[] Explain =
+    {
+        "Every fighter has their own health.",
+        "Your whole team draws from one health bar.",
+        "The bar starts small and extends as allies join the fight.",
+    };
+
+    static Button Small(Action run, int width) => Ui.Quick(Ui.Button("", run, width, 66));
 
     public override void _Ready()
     {
@@ -352,8 +363,15 @@ public partial class RivalSelect : Control
         page.SetAnchorsPreset(LayoutPreset.FullRect);
         page.Alignment = BoxContainer.AlignmentMode.Center;
         AddChild(page);
-        page.AddChild(Ui.Label("CHOOSE YOUR RIVALS", 40, Ui.Orange));
-        page.AddChild(Ui.Label("Up to three, fought one after another", 20, Ui.Paper));
+        page.AddChild(Ui.Label("FREE BATTLE", 40, Ui.Orange));
+        var d = Save.Data;
+        format = Small(() => { d.Duel = !d.Duel; if (d.Duel && picked.Count > 1) picked.RemoveRange(1, picked.Count - 1); Changed(); }, 220);
+        rule = Small(() => { d.FreeRule = (d.FreeRule + 1) % 3; Changed(); }, 300);
+        mine = Small(() => { d.DuelFighter = (d.DuelFighter + 1) % Fighters.All.Length; Changed(); }, 300);
+        difficulty = Small(() => { d.Difficulty = (d.Difficulty + 1) % 3; Changed(); }, 200);
+        page.AddChild(Ui.Row(format, rule, mine, difficulty));
+        hint = Ui.Label("", 20, Ui.Paper);
+        page.AddChild(hint);
         var grid = new GridContainer { Columns = 6, SizeFlagsHorizontal = SizeFlags.ShrinkCenter };
         grid.AddThemeConstantOverride("h_separation", 10);
         grid.AddThemeConstantOverride("v_separation", 10);
@@ -361,7 +379,7 @@ public partial class RivalSelect : Control
         for (int i = 0; i < Fighters.All.Length; i++)
         {
             int k = i;
-            var b = Ui.Quick(Ui.Button("", () => Toggle(k), 160, 160));
+            var b = Ui.Quick(Ui.Button("", () => Toggle(k), 150, 150));
             var face = new TextureRect { Texture = FighterSelect.Portrait(i), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCovered, MouseFilter = MouseFilterEnum.Ignore };
             face.SetAnchorsPreset(LayoutPreset.FullRect);
             b.AddChild(face);
@@ -375,21 +393,44 @@ public partial class RivalSelect : Control
             tiles[i] = b;
             grid.AddChild(b);
         }
-        difficulty = Ui.Quick(Ui.Button("", () => { Save.Data.Difficulty = (Save.Data.Difficulty + 1) % 3; Save.Write(); Refresh(); }, 240, 72));
-        next = Ui.Quick(Ui.Button("NEXT  >>", () => Go(picked.ToArray()), 260, 72));
-        page.AddChild(Ui.Row(Ui.Quick(Ui.Button("BACK", () => Back(), 180, 72)), difficulty,
-            Ui.Quick(Ui.Button("RANDOM", () => { picked.Clear(); for (int i = 0; i < 3; i++) picked.Add(GD.RandRange(0, Fighters.All.Length - 1)); Refresh(); }, 220, 72)), next));
+        next = Ui.Quick(Ui.Button("NEXT  >>", Start, 260, 70));
+        page.AddChild(Ui.Row(Ui.Quick(Ui.Button("BACK", () => Back(), 180, 70)),
+            Ui.Quick(Ui.Button("RANDOM RIVALS", () => { picked.Clear(); Fill(Wanted); Refresh(); }, 300, 70)), next));
         Refresh();
     }
 
+    static int Wanted => Save.Data.Duel ? 1 : 3;
+
+    void Fill(int count)
+    {
+        while (picked.Count < count)
+        {
+            int f = GD.RandRange(0, Fighters.All.Length - 1);
+            if (!picked.Contains(f)) picked.Add(f);
+        }
+    }
+
+    void Start()
+    {
+        var d = Save.Data;
+        // A short team is filled up so both sides match.
+        Fill(Wanted);
+        Go(d.Duel ? new[] { d.DuelFighter } : (int[])d.Team.Clone(), picked.ToArray());
+    }
+
+    void Changed() { Save.Write(); Refresh(); }
+
     void Toggle(int fighter)
     {
-        if (!picked.Remove(fighter) && picked.Count < 3) picked.Add(fighter);
+        if (picked.Remove(fighter)) { }
+        else if (picked.Count < Wanted) picked.Add(fighter);
+        else if (Save.Data.Duel) picked[0] = fighter;
         Refresh();
     }
 
     void Refresh()
     {
+        var d = Save.Data;
         for (int i = 0; i < tiles.Length; i++)
         {
             var f = Fighters.All[i];
@@ -399,7 +440,13 @@ public partial class RivalSelect : Control
             foreach (var state in new[] { "normal", "hover", "pressed" }) tiles[i].AddThemeStyleboxOverride(state, frame);
             badges[i].Text = at >= 0 ? (at + 1).ToString() : "";
         }
-        difficulty.Text = Levels[Save.Data.Difficulty];
+        format.Text = d.Duel ? "1 VS 1" : "3 VS 3";
+        difficulty.Text = Levels[d.Difficulty];
+        rule.Text = Rules[d.Duel ? 0 : d.FreeRule];
+        rule.Visible = !d.Duel;
+        mine.Visible = d.Duel;
+        mine.Text = "YOU: " + Fighters.All[d.DuelFighter].Name.ToUpperInvariant();
+        hint.Text = d.Duel ? "Tap your rival. Tap YOU to change your fighter." : $"Tap up to three rivals.  {Explain[d.FreeRule]}";
         next.Disabled = picked.Count == 0;
     }
 }

@@ -144,6 +144,8 @@ public partial class LoadingCard : LoadingBase
 {
     public int Arena;
     public string Title;
+    /// Set for versus matches, to show both sides.
+    public int[] Own, Rivals;
 
     public override void _Ready()
     {
@@ -152,8 +154,14 @@ public partial class LoadingCard : LoadingBase
         back.Modulate = new Color(.6f, .55f, .7f);
         var team = new HBoxContainer { MouseFilter = MouseFilterEnum.Ignore };
         team.AddThemeConstantOverride("separation", 10);
-        foreach (var i in Save.Data.Team)
-            team.AddChild(new TextureRect { Texture = FighterSelect.Portrait(i), CustomMinimumSize = new Vector2(260, 260), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = MouseFilterEnum.Ignore });
+        float size = Rivals == null ? 260 : 170;
+        void Face(int i) => team.AddChild(new TextureRect { Texture = FighterSelect.Portrait(i), CustomMinimumSize = new Vector2(size, size), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = MouseFilterEnum.Ignore });
+        foreach (var i in Own ?? Save.Data.Team) Face(i);
+        if (Rivals != null)
+        {
+            team.AddChild(Ui.Label("VS", 64, Ui.Orange));
+            foreach (var i in Rivals) Face(i);
+        }
         team.SetAnchorsPreset(LayoutPreset.Center);
         team.GrowHorizontal = GrowDirection.Both;
         team.GrowVertical = GrowDirection.Both;

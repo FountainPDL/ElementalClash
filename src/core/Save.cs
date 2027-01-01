@@ -29,6 +29,9 @@ public class SaveData
     public float[] BestTimes { get; set; } = new float[2];
     public int CupsWon { get; set; }
     public int Difficulty { get; set; } = 1;
+    public bool Duel { get; set; }
+    public int DuelFighter { get; set; }
+    public int FreeRule { get; set; }
 }
 
 public static class Save

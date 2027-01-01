@@ -11,23 +11,26 @@ public partial class Battle : Node3D
     public Main Game;
     public Mode Mode;
     public Vfx Vfx;
-    public Fighter[] Team = new Fighter[3];
-    public int ActiveIndex;
-    public Fighter Active => Team[ActiveIndex];
-    public readonly List<Enemy> Enemies = new();
-    public float SwitchCd, TeamGauge, Elapsed;
+    public Side Mine, Theirs;
+    public Fighter[] Team => Mine.Team;
+    public int ActiveIndex => Mine.ActiveIndex;
+    public Fighter Active => Mine.Active;
+    public float TeamGauge => Mine.Gauge;
+    public readonly List<Actor> Enemies = new();
+    public float Elapsed;
+    public int CutInIndex;
     public int Wave, Combo, BestCombo;
     float comboTime;
     public string Banner = "", Speaker = "", Dialogue = "", CutIn = "";
     public float BannerTime, DialogueTime, CutInTime;
     public Color BannerColor = Colors.White, CutInColor = Colors.White;
     public ChaseCamera Camera;
-    public Enemy Target;
+    public Actor Target;
     public bool Locked;
     public bool Over { get; private set; }
     public Encounter Encounter;
     public int ArenaIndex;
-    int stage, rivalsSent;
+    int stage;
     float nextWave = 1.2f, slowTime;
     readonly Random rng = new();
     readonly Queue<Line> lines = new();
@@ -45,22 +48,93 @@ public partial class Battle : Node3D
     // Elemental technique clash between bursts.
     public bool Clashing;
     public float ClashPush, ClashTime;
-    Enemy clashFoe;
+    Actor clashFoe;
 
     public override void _Ready()
     {
         AddChild(Arena = new ArenaView { Def = Arenas.All[ArenaIndex] });
         AddChild(Vfx = new Vfx());
-        for (int i = 0; i < 3; i++)
-        {
-            Team[i] = new Fighter { B = this, Def = Fighters.All[Save.Data.Team[i]], Index = Save.Data.Team[i], Friendly = true };
-            AddChild(Team[i]);
-            Team[i].Bench(i != 0);
-        }
+        bool versus = Mode is Mode.Versus or Mode.Tournament;
+        var rule = Mode switch { Mode.Versus or Mode.Tournament => Encounter.Rule, Mode.BossRush or Mode.Domain => HealthRule.Growing, _ => HealthRule.Separate };
+        var own = Encounter?.Own ?? Save.Data.Team;
+        // Versus bars are deeper so a match has room for both players to answer; a lone fighter gets the most.
+        float depth(int count) => !versus ? 1 : count == 1 ? 7 : 4;
+        Mine = Build(own, true, rule, depth(own.Length), 1, _ => 0);
         Active.Position = new Vector3(0, 0, 8);
+        if (versus)
+        {
+            int level = 0;
+            foreach (var i in own) level += Save.Level(i);
+            level /= own.Length;
+            Theirs = Build(Encounter.Rivals, false, rule, depth(Encounter.Rivals.Length), new[] { .7f, .9f, 1.1f }[Encounter.Skill], _ => level);
+            var brain = new Brain(this, Theirs, Encounter.Skill);
+            foreach (var f in Theirs.Team) f.Brain = brain;
+            var first = Theirs.Active;
+            first.Position = new Vector3(0, 0, -8);
+            first.Face(Active.Position - first.Position);
+            Enemies.Add(first);
+            Vfx.Pillar(first.Position, 1.2f, 4, first.Def.Color);
+        }
         AddChild(Camera = new ChaseCamera { B = this });
         if (Mode == Mode.Training) Say("TRAINING", Colors.White);
         Audio.Music("battle");
+    }
+
+    Side Build(int[] picks, bool friendly, HealthRule rule, float depth, float damage, Func<int, int> level)
+    {
+        var s = new Side { Friendly = friendly, Rule = picks.Length > 1 ? rule : HealthRule.Separate, Team = new Fighter[picks.Length] };
+        for (int i = 0; i < picks.Length; i++)
+        {
+            var f = new Fighter { B = this, Def = Fighters.All[picks[i]], Index = picks[i], Friendly = friendly, Side = s, HpScale = depth, DamageScale = damage,
+                Level = friendly ? Save.Level(picks[i]) : level(i) };
+            s.Team[i] = f;
+            AddChild(f);
+            f.Bench(i != 0);
+        }
+        s.Joined = s.Rule == HealthRule.Growing ? 1 : picks.Length;
+        if (s.Rule != HealthRule.Separate)
+        {
+            float max = 0;
+            for (int i = 0; i < s.Joined; i++) max += s.Team[i].MaxHp;
+            s.Pool = new HealthPool { Hp = max, Max = max };
+        }
+        return s;
+    }
+
+    /// A growing team's next ally steps in: the bar extends by their health, already filled.
+    void Join(Side s)
+    {
+        if (s.Pool == null || s.Joined >= s.Team.Length) return;
+        var f = s.Team[s.Joined++];
+        // The pool replaced each fighter's own bar, so work the newcomer's share out from their build.
+        float add = f.OwnMaxHp;
+        s.Pool.Max += add;
+        s.Pool.Hp += add;
+        s.JoinTimer = 0;
+        s.Taken = 0;
+        s.Hits = 0;
+        Say($"{f.Def.Name.ToUpper()} JOINS{(s.Friendly ? "" : " THE RIVALS")}", f.Def.Color);
+        Audio.Play("switch", .8f);
+        Vfx.Pillar(s.Active.Position, 1.2f, 6, f.Def.Color, .6f);
+    }
+
+    /// Allies arrive as the fight develops: after enough hits, enough punishment, or simply time.
+    void Grow(Side s, float dt)
+    {
+        if (s.Pool == null || s.Joined >= s.Team.Length) return;
+        s.JoinTimer += dt;
+        if (s.Hits >= 12 || s.Taken >= s.Pool.Max * .35f || s.JoinTimer >= 30) Join(s);
+    }
+
+    public void HealTeam(Side s, float v)
+    {
+        if (s.Pool != null) { s.Active.Heal(v); return; }
+        foreach (var t in s.Team) if (!t.Dead) t.Heal(v);
+    }
+
+    public void Announce(string move, Fighter f, float time)
+    {
+        CutIn = move.ToUpper(); CutInColor = f.Def.Color; CutInTime = time; CutInIndex = f.Index;
     }
 
     public void Say(string text, Color c) { Banner = text; BannerColor = c; BannerTime = 1.4f; }
@@ -68,13 +142,25 @@ public partial class Battle : Node3D
     public void Slow(float scale, float realSeconds) { Engine.TimeScale = scale; slowTime = realSeconds; }
     public override void _ExitTree() => Engine.TimeScale = 1;
 
-    public void CountHit() { Combo++; comboTime = 2.5f; BestCombo = Math.Max(BestCombo, Combo); TeamGauge = Mathf.Min(100, TeamGauge + .9f); }
+    public void CountHit(Side s)
+    {
+        s.Hits++;
+        s.Gauge = Mathf.Min(100, s.Gauge + .9f);
+        if (!s.Friendly) return;
+        Combo++; comboTime = 2.5f; BestCombo = Math.Max(BestCombo, Combo);
+    }
 
     // ---------- queries ----------
-    public Enemy Nearest(Vector3 from, float range, Vector3? prefer = null)
+    public Actor Nearest(Vector3 from, float range, Vector3? prefer = null, bool friendly = true)
     {
+        if (!friendly)
+        {
+            // A rival's only opponent is the fighter you have on the field.
+            var gap = Active.Position - from; gap.Y = 0;
+            return !Active.Dead && gap.Length() - Active.Radius <= range ? Active : null;
+        }
         if (Locked && Target != null && !Target.Dead && Target.Position.DistanceTo(from) < range + Target.Radius) return Target;
-        Enemy best = null;
+        Actor best = null;
         float score = float.MaxValue;
         foreach (var e in Enemies)
         {
@@ -258,33 +344,45 @@ public partial class Battle : Node3D
     }
 
     // ---------- team ----------
-    public bool CanSwitch(int i) => i != ActiveIndex && !Team[i].Dead && SwitchCd <= 0 && !Over && !Clashing && Active.Frozen <= 0 && Active.Stun <= 0;
+    public bool CanSwitch(Side s, int i) => i < s.Joined && i != s.ActiveIndex && !s.Team[i].Dead && s.SwitchCd <= 0 && !Over && !Clashing && s.Active.Frozen <= 0 && s.Active.Stun <= 0;
 
-    public void Switch(int i, bool forced = false)
+    public void Switch(int i) => Switch(Mine, i);
+
+    public void Switch(Side s, int i, bool forced = false)
     {
-        if (!forced && !CanSwitch(i)) return;
-        var from = Active;
-        var to = Team[i];
-        ActiveIndex = i;
+        if (!forced && !CanSwitch(s, i)) return;
+        var from = s.Active;
+        var to = s.Team[i];
+        s.ActiveIndex = i;
         to.Position = from.Position;
         to.Rotation = from.Rotation;
         to.Knock = Vector3.Zero;
         from.Bench(true);
         to.Bench(false);
-        SwitchCd = 1f;
+        if (!s.Friendly)
+        {
+            Enemies.Remove(from);
+            Enemies.Add(to);
+            if (Target == from) Target = to;
+        }
+        s.SwitchCd = 1f;
         Audio.Play("switch");
         Vfx.Pillar(to.Position, .8f, 3, to.Def.Color);
         to.SwitchIn();
     }
 
     /// Reserve fighter drops in, performs an authored support move, and leaves.
-    public void Assist(int i)
+    public bool CanAssist(Side s, int i) => i < s.Joined && i != s.ActiveIndex && !s.Team[i].Dead && s.Team[i].AssistCd <= 0 && !Over && !Clashing;
+
+    public void Assist(int i) => Assist(Mine, i);
+
+    public void Assist(Side s, int i)
     {
-        var f = Team[i];
-        if (i == ActiveIndex || f.Dead || f.AssistCd > 0 || Over || Clashing) return;
+        if (!CanAssist(s, i)) return;
+        var f = s.Team[i];
         f.AssistCd = 12;
-        var me = Active;
-        var e = Nearest(me.Position, 30);
+        var me = s.Active;
+        var e = Nearest(me.Position, 30, null, s.Friendly);
         var at = e?.Position ?? me.Position + me.Facing * 5;
         var rig = f.MakeRig();
         AddChild(rig);
@@ -303,40 +401,46 @@ public partial class Battle : Node3D
     void AssistEffect(Fighter f, Vector3 at)
     {
         var c = f.Def.Color;
-        Dmg D(float amount) => new() { Amount = amount * f.Power, Element = f.Def.Element, From = at - Active.Facing, Source = Active, Poise = 25, Knock = 3 };
+        var me = f.Side.Active;
+        bool side = f.Friendly;
+        Dmg D(float amount) => new() { Amount = amount * f.Power, Element = f.Def.Element, From = at - me.Facing, Source = me, Poise = 25, Knock = 3 };
         var d = D(22);
         switch (f.Def.Element)
         {
-            case Element.Fire: d.Burn = 4; Vfx.Pillar(at, 2.5f, 4, c); Area(at, 3, d, true); break;
-            case Element.Water: foreach (var t in Team) if (!t.Dead) t.Heal(18); Vfx.Pillar(Active.Position, 1.4f, 4, c, .8f); Area(at, 3, D(10), true); break;
+            case Element.Fire: d.Burn = 4; Vfx.Pillar(at, 2.5f, 4, c); Area(at, 3, d, side); break;
+            case Element.Water: HealTeam(f.Side, 18); Vfx.Pillar(me.Position, 1.4f, 4, c, .8f); Area(at, 3, D(10), side); break;
             case Element.Lightning:
-                var prev = Active.Center; int n = 0;
-                foreach (var a in Foes(true)) if (n++ < 5) { Vfx.Bolt(prev, a.Center, c); prev = a.Center; a.TakeHit(D(14)); }
+                var prev = me.Center; int n = 0;
+                foreach (var a in Foes(side)) if (n++ < 5) { Vfx.Bolt(prev, a.Center, c); prev = a.Center; a.TakeHit(D(14)); }
                 break;
-            case Element.Ice: d.Freeze = 2; Active.Shield = Mathf.Max(Active.Shield, 25); Vfx.Shockwave(at, 3.5f, c); Area(at, 3.5f, d, true); break;
-            case Element.Nature: Active.Heal(28); d.Root = 2.5f; Vfx.Shockwave(at, 4, c); Area(at, 4, d, true); break;
-            case Element.Earth: Active.Shield = 45; d.Launch = 10; Vfx.Pillar(at, 2, 3.5f, c); Area(at, 3, d, true); break;
-            case Element.Wind: d.Launch = 13; d.Knock = 0; Pull(at, 7, true, 9); After(.2f, () => Area(at, 4, d, true)); Vfx.Pillar(at, 2.5f, 6, new Color(c, .5f), .7f); break;
-            case Element.Light: d.Root = 1.5f; d.Poise = 45; Vfx.Burst(Vfx.Ball, at + Vector3.Up, c, 1, 6, .4f); Area(at, 6, d, true); break;
-            case Element.Darkness: d.Root = 3f; d.Slow = 4; Hazard(at, 3, 3, D(5), true, .5f); Area(at, 3, d, true); break;
-            case Element.Void: d.Slow = 3; Pull(at, 9, true, 14); Vfx.Burst(Vfx.Ball, at + Vector3.Up, new Color(.1f, 0, .2f, .9f), 3, .3f, .5f); After(.45f, () => { Vfx.Shockwave(at, 4, c); Area(at, 3.5f, d, true); }); break;
-            case Element.Metal: Active.Shield = 35; Pull(at, 6, true, 8); d.Poise = 60; After(.3f, () => { Vfx.Shockwave(at, 3.5f, c); Area(at, 3.5f, d, true); }); break;
+            case Element.Ice: d.Freeze = 2; me.Shield = Mathf.Max(me.Shield, 25); Vfx.Shockwave(at, 3.5f, c); Area(at, 3.5f, d, side); break;
+            case Element.Nature: me.Heal(28); d.Root = 2.5f; Vfx.Shockwave(at, 4, c); Area(at, 4, d, side); break;
+            case Element.Earth: me.Shield = 45; d.Launch = 10; Vfx.Pillar(at, 2, 3.5f, c); Area(at, 3, d, side); break;
+            case Element.Wind: d.Launch = 13; d.Knock = 0; Pull(at, 7, side, 9); After(.2f, () => Area(at, 4, d, side)); Vfx.Pillar(at, 2.5f, 6, new Color(c, .5f), .7f); break;
+            case Element.Light: d.Root = 1.5f; d.Poise = 45; Vfx.Burst(Vfx.Ball, at + Vector3.Up, c, 1, 6, .4f); Area(at, 6, d, side); break;
+            case Element.Darkness: d.Root = 3f; d.Slow = 4; Hazard(at, 3, 3, D(5), side, .5f); Area(at, 3, d, side); break;
+            case Element.Void: d.Slow = 3; Pull(at, 9, side, 14); Vfx.Burst(Vfx.Ball, at + Vector3.Up, new Color(.1f, 0, .2f, .9f), 3, .3f, .5f); After(.45f, () => { Vfx.Shockwave(at, 4, c); Area(at, 3.5f, d, side); }); break;
+            case Element.Metal: me.Shield = 35; Pull(at, 6, side, 8); d.Poise = 60; After(.3f, () => { Vfx.Shockwave(at, 3.5f, c); Area(at, 3.5f, d, side); }); break;
         }
     }
 
-    public bool TeamReady => TeamGauge >= 100 && Array.FindAll(Team, t => !t.Dead).Length >= 2 && !Over && !Clashing;
+    public bool TeamReady(Side s) => s.Gauge >= 100 && Fit(s).Length >= 2 && !Over && !Clashing;
 
-    public void TeamTechnique()
+    static Fighter[] Fit(Side s) => Array.FindAll(s.Team[..s.Joined], t => !t.Dead);
+
+    public void TeamTechnique() => TeamTechnique(Mine);
+
+    public void TeamTechnique(Side s)
     {
-        if (!TeamReady || Active.Disabled) return;
-        TeamGauge = 0;
-        var alive = Array.FindAll(Team, t => !t.Dead);
-        var me = Active;
-        var center = Nearest(me.Position, 30)?.Position ?? me.Position;
-        CutIn = "TRINITY CLASH"; CutInColor = me.Def.Color; CutInTime = 1.4f;
+        if (!TeamReady(s) || s.Active.Disabled) return;
+        s.Gauge = 0;
+        var alive = Fit(s);
+        var me = s.Active;
+        var center = Nearest(me.Position, 30, null, s.Friendly)?.Position ?? me.Position;
+        Announce("TRINITY CLASH", me, 1.4f);
         Audio.Play("awaken");
         me.Invulnerable = 2.6f;
-        if (Save.Data.Cinematics) { Camera.Orbit(center, 1.4f); Slow(.25f, 1.1f); }
+        if (Save.Data.Cinematics && s.Friendly) { Camera.Orbit(center, 1.4f); Slow(.25f, 1.1f); }
         for (int i = 0; i < alive.Length; i++)
         {
             var f = alive[i];
@@ -353,7 +457,7 @@ public partial class Battle : Node3D
                 After(.25f, () =>
                 {
                     Vfx.Line(at + Vector3.Up, center + Vector3.Up, .5f, f.Def.Color, .4f);
-                    Area(center, 7, new Dmg { Amount = 55 * f.Power, Element = f.Def.Element, From = center, Heavy = true, Poise = 60, Source = me }, true);
+                    Area(center, 7, new Dmg { Amount = 55 * f.Power, Element = f.Def.Element, From = center, Heavy = true, Poise = 60, Source = me }, s.Friendly);
                 });
                 After(.8f, rig.QueueFree);
             });
@@ -365,10 +469,10 @@ public partial class Battle : Node3D
     /// Called when the player bursts while a rival is charging its ultimate.
     public bool TryClash(Fighter f)
     {
-        var foe = Enemies.Find(e => e.ChargingUltimate);
+        var foe = Enemies.Find(e => e.ChargingUltimate && !e.Dead);
         if (foe == null) return false;
         Clashing = true; clashFoe = foe; ClashPush = .5f; ClashTime = 3.5f;
-        foe.ChargingUltimate = false;
+        foe.CancelUltimate();
         // The clash replaces the ultimate, so its pending ground attack is removed.
         foreach (var t in teles.FindAll(t => t.Owner == foe)) { t.Node.QueueFree(); teles.Remove(t); }
         foe.Position = f.Position + f.Facing * 7;
@@ -405,9 +509,9 @@ public partial class Battle : Node3D
     }
 
     // ---------- flow ----------
-    public void Spawn(Foe kind, Vector3 at, float scale, int rival = -1)
+    public void Spawn(Foe kind, Vector3 at, float scale)
     {
-        var e = Enemy.Create(this, kind, scale, rival, Encounter?.Element);
+        var e = Enemy.Create(this, kind, scale, Encounter?.Element);
         e.Position = at;
         Enemies.Add(e);
         AddChild(e);
@@ -429,14 +533,36 @@ public partial class Battle : Node3D
 
     public void FighterDown(Fighter f)
     {
+        var s = f.Side;
         Audio.Play("ko");
-        Say($"{f.Def.Name} is down", Colors.Red);
-        for (int i = 1; i < 3; i++)
+        if (s.Pool != null)
         {
-            int n = (ActiveIndex + i) % 3;
-            if (!Team[n].Dead) { After(.5f, () => { if (!Team[n].Dead && !Over) { Switch(n, true); Team[n].Invulnerable = 1.5f; } }); return; }
+            // One bar, one defeat.
+            foreach (var t in s.Team) t.Dead = true;
+            Lost(s);
+            return;
         }
-        Finish(false);
+        Say($"{f.Def.Name} is down", s.Friendly ? Colors.Red : Colors.Gold);
+        for (int i = 1; i < s.Team.Length; i++)
+        {
+            int n = (s.ActiveIndex + i) % s.Team.Length;
+            if (!s.Team[n].Dead) { After(.6f, () => { if (!s.Team[n].Dead && !Over) { Switch(s, n, true); s.Team[n].Invulnerable = 1.5f; } }); return; }
+        }
+        Lost(s);
+    }
+
+    void Lost(Side s)
+    {
+        if (s.Friendly) { Finish(false); return; }
+        var last = s.Active;
+        Say("K.O.", Colors.Gold);
+        Vfx.Burst(Vfx.Ball, last.Center, new Color(last.Def.Color, .8f), .3f, 6, .6f);
+        Enemies.Remove(last);
+        Target = null; Locked = false;
+        Slow(.25f, 1.2f);
+        Camera.Orbit(last.Position, 1.4f);
+        foreach (var t in Team) t.Xp(80 * s.Team.Length);
+        Finish(true);
     }
 
     void Finish(bool won)
@@ -456,6 +582,7 @@ public partial class Battle : Node3D
             for (int i = -1; i <= 1; i++) Spawn(Foe.Dummy, new Vector3(i * 4, 0, -2), 1);
             return;
         }
+        if (Theirs != null) return;
         Foe[] wave;
         float scale;
         if (Mode == Mode.Survival) { wave = Encounters.Survival(Wave + 1, rng); scale = 1 + Wave * .08f; }
@@ -472,12 +599,11 @@ public partial class Battle : Node3D
         float turn = (float)rng.NextDouble() * Mathf.Tau;
         for (int i = 0; i < wave.Length; i++)
         {
-            int rival = wave[i] == Foe.Clone && Encounter?.Rivals is { Length: > 0 } list ? list[rivalsSent++ % list.Length] : -1;
             var at = new Vector3(0, 0, wave.Length == 1 ? 9 : 13).Rotated(Vector3.Up, turn + i * Mathf.Tau / wave.Length);
             if (at.DistanceTo(Active.Position) < 6) at = -at;
-            Spawn(wave[i], at, scale, rival);
+            Spawn(wave[i], at, scale);
         }
-        if (Wave > 1) foreach (var t in Team) if (!t.Dead) t.Heal(12);
+        if (Wave > 1) HealTeam(Mine, 12);
     }
 
     public void Intro()
@@ -507,12 +633,17 @@ public partial class Battle : Node3D
         if (Over) return;
         Elapsed += dt;
         if (Encounter is { TimeLimit: > 0 } && Elapsed > Encounter.TimeLimit) { Say("TIME UP", Colors.Red); Finish(false); return; }
-        SwitchCd -= dt;
         if ((comboTime -= dt) <= 0) Combo = 0;
-        foreach (var f in Team) f.Cooldowns(dt);
+        foreach (var s in new[] { Mine, Theirs })
+        {
+            if (s == null) continue;
+            s.SwitchCd -= dt;
+            foreach (var f in s.Team) f.Cooldowns(dt);
+            if (!Clashing) Grow(s, dt);
+        }
         if (Clashing) { UpdateClash(dt); return; }
-        if (Enemies.Count == 0 && (nextWave -= dt) <= 0) { nextWave = 2; SpawnNext(); }
-        if (Mode == Mode.Training) { Active.Energy = Mathf.Min(100, Active.Energy + dt * 15); Active.Awaken = Mathf.Min(100, Active.Awaken + dt * 10); TeamGauge = Mathf.Min(100, TeamGauge + dt * 10); }
+        if (Theirs == null && Enemies.Count == 0 && (nextWave -= dt) <= 0) { nextWave = 2; SpawnNext(); }
+        if (Mode == Mode.Training) { Active.Energy = Mathf.Min(100, Active.Energy + dt * 15); Active.Awaken = Mathf.Min(100, Active.Awaken + dt * 10); Mine.Gauge = Mathf.Min(100, Mine.Gauge + dt * 10); }
         UpdateShots(dt);
         for (int i = zones.Count - 1; i >= 0; i--)
         {

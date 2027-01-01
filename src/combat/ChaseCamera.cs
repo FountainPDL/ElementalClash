@@ -6,7 +6,7 @@ public partial class ChaseCamera : Camera3D
 {
     public Battle B;
     public float Yaw;
-    public Enemy Subject { get; private set; }
+    public Actor Subject { get; private set; }
     const float Edge = 23f;
     float shake, orbit, orbitT, dragIdle = 9, height, spread;
     Vector3 focus, offset, look, lastPlayer, velocity;
@@ -33,16 +33,16 @@ public partial class ChaseCamera : Camera3D
     static float Damp(float rate, float dt) => 1 - Mathf.Exp(-rate * dt);
 
     /// Lock target, else boss, else the closest threat, with hysteresis so it doesn't flicker between foes.
-    Enemy Pick()
+    Actor Pick()
     {
         if (B.Locked && B.Target != null && !B.Target.Dead) return B.Target;
         var p = B.Active.Position;
-        float Score(Enemy e) => e.Position.DistanceTo(p) - e.Radius - (e.Boss ? 14 : 0) - (e.ChargingUltimate ? 6 : 0);
+        float Score(Actor e) => e.Position.DistanceTo(p) - e.Radius - (e.Boss ? 14 : 0) - (e.ChargingUltimate ? 6 : 0);
         var best = Subject != null && IsInstanceValid(Subject) && !Subject.Dead && B.Enemies.Contains(Subject) ? Subject : null;
         float bestScore = best != null ? Score(best) - 3.5f : float.MaxValue;
         foreach (var e in B.Enemies)
             if (!e.Dead && e != best && Score(e) < bestScore) { best = e; bestScore = Score(e); }
-        return best != null && (best.Boss || best.Position.DistanceTo(p) < 17) ? best : null;
+        return best != null && (best.Boss || best is Fighter || best.Position.DistanceTo(p) < 17) ? best : null;
     }
 
     void Follow(float dt)
@@ -65,9 +65,11 @@ public partial class ChaseCamera : Camera3D
         if (Subject != null)
         {
             var to = Subject.Position - p; to.Y = 0;
-            want = to * .38f;
+            // A rival is the whole fight: frame the pair from their midpoint.
+            bool duel = Subject is Fighter;
+            want = to * (duel ? .48f : .38f);
             // Clamp in screen space so the hero can never be pushed out of frame.
-            float f = Mathf.Clamp(want.Dot(forward), -1.8f, 2.6f), r = Mathf.Clamp(want.Dot(right), -3.6f, 3.6f);
+            float f = Mathf.Clamp(want.Dot(forward), duel ? -3f : -1.8f, duel ? 6f : 2.6f), r = Mathf.Clamp(want.Dot(right), -3.6f, 3.6f);
             want = forward * f + right * r;
             wantSpread = Mathf.Clamp((to.Length() - 4) * .42f, 0, 5) + (Subject.Boss ? 3 : 0);
         }
@@ -86,12 +88,13 @@ public partial class ChaseCamera : Camera3D
             var to = Subject.Position - p; to.Y = 0;
             if (to.Length() < 1.8f + Subject.Radius) return; // too close for a stable angle
             float error = Mathf.AngleDifference(Yaw, Mathf.Atan2(-to.X, -to.Z));
-            float dead = B.Locked ? .08f : Subject.Boss ? .22f : .42f;
+            float dead = B.Locked ? .08f : Subject is Fighter ? .12f : Subject.Boss ? .22f : .42f;
             // Running away on purpose: don't swing the view round and reverse the controls.
-            if (!B.Locked && stick.Y > .45f && Mathf.Abs(error) > 1.6f) return;
+            if (!B.Locked && Subject is not Fighter && stick.Y > .45f && Mathf.Abs(error) > 1.6f) return;
             float excess = Mathf.Abs(error) - dead;
             if (excess <= 0) return;
-            float rate = Mathf.Min(excess * (B.Locked ? 5f : 2.2f), B.Locked ? 3.6f : 1.7f);
+            bool tight = B.Locked || Subject is Fighter;
+            float rate = Mathf.Min(excess * (tight ? 5f : 2.2f), tight ? 3.6f : 1.7f);
             Yaw += Mathf.Sign(error) * rate * dt;
         }
         else if (stick.Length() > .5f && stick.Y < .3f)

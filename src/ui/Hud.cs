@@ -97,7 +97,7 @@ public partial class Hud : Control
             }
         if (Editing || B == null) return;
         if (PauseRect.HasPoint(pos)) { OnPause?.Invoke(); return; }
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < B.Team.Length; i++)
         {
             if (Portrait(i).HasPoint(pos)) { B.Switch(i); return; }
             if (i != B.ActiveIndex && AssistRect(i).HasPoint(pos)) { B.Assist(i); return; }
@@ -161,7 +161,7 @@ public partial class Hud : Control
         string id = j.ButtonIndex switch { JoyButton.X => "atk", JoyButton.Y => "heavy", JoyButton.B => "dodge", JoyButton.A => "jump", JoyButton.RightShoulder => "skill", JoyButton.LeftShoulder => "burst", JoyButton.LeftStick => "awaken", JoyButton.Back => "team", JoyButton.RightStick => "lock", _ => null };
         if (id == "heavy") Act(id, j.Pressed);
         else if (id != null && j.Pressed) Act(id, true);
-        if (j.Pressed && j.ButtonIndex is JoyButton.DpadLeft or JoyButton.DpadRight) B.Switch((B.ActiveIndex + (j.ButtonIndex == JoyButton.DpadRight ? 1 : 2)) % 3);
+        if (B != null && j.Pressed && j.ButtonIndex is JoyButton.DpadLeft or JoyButton.DpadRight) B.Switch((B.ActiveIndex + (j.ButtonIndex == JoyButton.DpadRight ? 1 : B.Team.Length - 1)) % B.Team.Length);
     }
 
     public override void _Process(double delta)
@@ -311,9 +311,10 @@ public partial class Hud : Control
         // Objective tracker under the map.
         int foes = B.Enemies.Count;
         Diamond(new Vector2(34, 196), 9, Gold);
-        var objective = B.Mode == Mode.Training ? "Training" : B.Mode == Mode.Survival ? $"Survival  ·  Wave {B.Wave}" : B.Encounter.TimeLimit > 0 ? $"{B.Encounter.Title}  ·  {Mathf.Max(0, Mathf.CeilToInt(B.Encounter.TimeLimit - B.Elapsed))}s" : B.Mode == Mode.TimeAttack ? $"Time  {B.Elapsed:0.0}" : $"Wave {B.Wave}";
+        var objective = B.Theirs != null ? $"{B.Encounter.Title}  ·  {(B.Team.Length == 1 ? "Duel" : "Team battle")}" : B.Mode == Mode.Training ? "Training" : B.Mode == Mode.Survival ? $"Survival  ·  Wave {B.Wave}" : B.Encounter.TimeLimit > 0 ? $"{B.Encounter.Title}  ·  {Mathf.Max(0, Mathf.CeilToInt(B.Encounter.TimeLimit - B.Elapsed))}s" : B.Mode == Mode.TimeAttack ? $"Time  {B.Elapsed:0.0}" : $"Wave {B.Wave}";
         Label(objective, new Vector2(52, 203), 20, Gold);
-        if (B.Mode != Mode.Training) Label(foes > 0 ? $"Defeat the enemies ({foes} left)" : "Stand ready", new Vector2(52, 228), 17, Ivory);
+        if (B.Theirs != null) Label($"Defeat {B.Theirs.Active.Def.Name}", new Vector2(52, 228), 17, Ivory);
+        else if (B.Mode != Mode.Training) Label(foes > 0 ? $"Defeat the enemies ({foes} left)" : "Stand ready", new Vector2(52, 228), 17, Ivory);
 
         if (B.Combo > 1) { Text($"{B.Combo}", new Vector2(size.X - 380, 130), 46, Gold, 200); Text("HITS", new Vector2(size.X - 380, 164), 18, Ivory, 200); }
         if (B.BannerTime > 0) Text(B.Banner, new Vector2(size.X / 2, size.Y * .31f), 36, B.BannerColor);
@@ -332,7 +333,7 @@ public partial class Hud : Control
                 float sx = Mathf.PosMod(i * 211 - B.CutInTime * 2600, size.X), sy = y + 6 + i * 7 - sx / size.X * 40;
                 DrawLine(new Vector2(sx, sy), new Vector2(sx + 90 + i * 9, sy - 4), new Color(1, 1, 1, .28f), 2);
             }
-            DrawTextureRect(FighterSelect.Portrait(f.Index), new Rect2(size.X * .5f * slide - 500, y - 100, 250, 250), false);
+            DrawTextureRect(FighterSelect.Portrait(B.CutInIndex), new Rect2(size.X * .5f * slide - 500, y - 100, 250, 250), false);
             Text(B.CutIn, new Vector2(size.X * .5f * slide, y + 50), 60, Colors.White);
         }
         if (B.Clashing)
@@ -356,6 +357,8 @@ public partial class Hud : Control
     {
         foreach (var b in Defaults)
         {
+            // A lone fighter has no team technique.
+            if (b.id == "team" && !Editing && B != null && B.Team.Length == 1) continue;
             var at = At(b.id);
             float r = b.r * Scaled;
             var color = f?.Def.Color ?? new Color("8a5cff");
@@ -368,7 +371,7 @@ public partial class Hud : Control
                     case "skill": fill = 1 - Mathf.Clamp(f.SkillCd / f.Def.SkillCd, 0, 1); ready = f.SkillCd <= 0; if (!ready) under = $"{f.SkillCd:0.0}"; break;
                     case "burst": fill = f.Energy / 100; ready = f.Energy >= 100; break;
                     case "awaken": fill = f.Awakened ? f.AwakenTime / 14 : f.Awaken / 100; ready = f.Awaken >= 100 || f.Awakened; break;
-                    case "team": fill = B.TeamGauge / 100; ready = B.TeamReady; break;
+                    case "team": fill = B.TeamGauge / 100; ready = B.TeamReady(B.Mine); break;
                     case "dodge": ready = f.DodgeCd <= 0; break;
                     case "block": fill = f.Stamina / 100; break;
                     case "lock": ready = B.Locked; break;
@@ -423,7 +426,7 @@ public partial class Hud : Control
         foreach (var e in B.Enemies)
         {
             if (e.Dead) continue;
-            if (e.Boss) Diamond(Map(e.Position), 9, new Color("ff5a4a"));
+            if (e.Boss || e is Fighter) Diamond(Map(e.Position), 9, new Color("ff5a4a"));
             else DrawCircle(Map(e.Position), 5, new Color("ff6a5a"));
         }
         var face = B.Active.Facing;
@@ -435,17 +438,26 @@ public partial class Hud : Control
     /// Party list down the right side.
     void DrawTeam()
     {
-        for (int i = 0; i < 3; i++)
+        for (int i = 0; i < B.Team.Length; i++)
         {
             var f = B.Team[i];
             var rect = Portrait(i);
+            if (i >= B.Mine.Joined)
+            {
+                // Not yet in the fight on a growing bar.
+                Pill(new Rect2(rect.Position + new Vector2(18, 6), new Vector2(188, 54)), new Color(Panel, .3f));
+                Label(f.Def.Name, rect.Position + new Vector2(42, 30), 20, Colors.Gray);
+                Label("joins soon", rect.Position + new Vector2(42, 52), 15, new Color(Gold, .7f));
+                Emblem(f.Def.Element, new Vector2(rect.End.X - 34, rect.Position.Y + 33), 17, Colors.Gray);
+                continue;
+            }
             bool active = i == B.ActiveIndex;
             var c = f.Def.Color;
             float shift = active ? 16 : 0;
             var badge = new Vector2(rect.End.X - 34, rect.Position.Y + 33);
             Pill(new Rect2(rect.Position + new Vector2(18 - shift, 6), new Vector2(188 + shift, 54)), new Color(Panel, active ? .75f : .4f));
             Label(f.Def.Name, rect.Position + new Vector2(42 - shift, 30), 20, f.Dead ? Colors.Gray : active ? Colors.White : new Color(Ivory, .85f));
-            Bar(rect.Position + new Vector2(42 - shift, 40), 112 + shift, 7, f.Hp / f.MaxHp, f.Hp < f.MaxHp * .3f ? Colors.OrangeRed : new Color("96e05a"));
+            if (B.Mine.Pool == null) Bar(rect.Position + new Vector2(42 - shift, 40), 112 + shift, 7, f.Hp / f.MaxHp, f.Hp < f.MaxHp * .3f ? Colors.OrangeRed : new Color("96e05a"));
             Bar(rect.Position + new Vector2(42 - shift, 52), 112 + shift, 3, f.Energy / 100, c.Lightened(.2f));
             DrawCircle(badge, 30, f.Dead ? Colors.DimGray : c.Darkened(.5f));
             Emblem(f.Def.Element, badge, 17, f.Dead ? Colors.Gray : c.Lightened(.45f));
@@ -465,7 +477,7 @@ public partial class Hud : Control
     {
         float w = Mathf.Min(360, size.X * .27f);
         var at = new Vector2(size.X * (Save.Data.LeftHanded ? .6f : .42f) - w / 2, size.Y - 30);
-        Text($"Lv. {Save.Level(f.Index)}   {f.Def.Title}", at + new Vector2(w / 2, -16), 16, new Color(Ivory, .9f));
+        Text(B.Mine.Pool != null ? $"TEAM HEALTH   ·   {f.Def.Name}" : $"Lv. {f.Level}   {f.Def.Title}", at + new Vector2(w / 2, -16), 16, new Color(Ivory, .9f));
         Bar(at, w, 12, f.Hp / f.MaxHp, f.Hp < f.MaxHp * .3f ? Colors.OrangeRed : new Color("96e05a"));
         if (f.Shield > 0) Pill(new Rect2(at, new Vector2(Mathf.Max(5, w * Mathf.Min(1, f.Shield / f.MaxHp)), 5)), new Color(1, .92f, .6f));
         Text($"{Mathf.CeilToInt(f.Hp)} / {Mathf.RoundToInt(f.MaxHp)}", at + new Vector2(w / 2, 6), 14, Colors.White);
@@ -478,12 +490,43 @@ public partial class Hud : Control
         DrawArc(p - new Vector2(30, 0), 40, .9f - 1.8f * f.Stamina / 100, .9f, 24, f.Stamina < 30 ? Colors.OrangeRed : Gold, 6);
     }
 
+    /// The rival's bar, energy and reserves across the top, as another player would have them.
+    void DrawRival(Vector2 size)
+    {
+        var s = B.Theirs;
+        var f = s.Active;
+        float w = size.X * .36f;
+        var pos = new Vector2(size.X / 2 - w / 2, 48);
+        Text(s.Pool != null ? $"{f.Def.Name}   ·   TEAM HEALTH" : f.Def.Name, new Vector2(size.X / 2, 30), 22, Ivory);
+        Bar(pos, w, 14, f.Hp / f.MaxHp, new Color("e8504a"));
+        Bar(pos + new Vector2(0, 20), w * .6f, 4, f.Energy / 100, f.Def.Color.Lightened(.2f));
+        var badge = pos + new Vector2(-28, 7);
+        DrawCircle(badge, 18, Panel);
+        Emblem(f.Def.Element, badge, 12, f.Def.Color.Lightened(.3f));
+        if (f.Mark is Element m) Emblem(m, pos + new Vector2(w + 24, 7), 11, Fighters.Of(m).Color);
+        if (s.Team.Length > 1)
+            for (int i = 0; i < s.Team.Length; i++)
+            {
+                var t = s.Team[i];
+                var at = pos + new Vector2(w - 12 - (s.Team.Length - 1 - i) * 34, 34);
+                bool out_ = t.Dead || i >= s.Joined;
+                DrawCircle(at, 13, out_ ? Colors.DimGray : t.Def.Color.Darkened(.45f));
+                Emblem(t.Def.Element, at, 8, out_ ? Colors.Gray : t.Def.Color.Lightened(.45f));
+                if (i == s.ActiveIndex) DrawArc(at, 15, 0, Mathf.Tau, 24, Gold, 2);
+                else if (s.Pool == null && !out_) Bar(at + new Vector2(-12, 16), 24, 3, t.Hp / t.MaxHp, new Color("e8504a"));
+            }
+        var head = f.Position + Vector3.Up * (f.Tall + .45f);
+        if (!f.Dead && !B.Camera.IsPositionBehind(head) && B.Camera.UnprojectPosition(head).Y > 110) Text("RIVAL", B.Camera.UnprojectPosition(head), 15, new Color("ff8a7a"), 90);
+    }
+
     void DrawEnemies(Vector2 size)
     {
         var cam = B.Camera;
+        if (B.Theirs != null) DrawRival(size);
         Enemy boss = null;
-        foreach (var e in B.Enemies)
+        foreach (var actor in B.Enemies)
         {
+            if (actor is not Enemy e) continue;
             if (e.Boss && boss == null) { boss = e; continue; }
             var head = e.Position + Vector3.Up * (e.Tall + .5f);
             if (cam.IsPositionBehind(head)) continue;
