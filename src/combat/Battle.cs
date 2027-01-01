@@ -27,7 +27,7 @@ public partial class Battle : Node3D
     public bool Over { get; private set; }
     public Encounter Encounter;
     public int ArenaIndex;
-    int stage;
+    int stage, rivalsSent;
     float nextWave = 1.2f, slowTime;
     readonly Random rng = new();
     readonly Queue<Line> lines = new();
@@ -405,9 +405,9 @@ public partial class Battle : Node3D
     }
 
     // ---------- flow ----------
-    public void Spawn(Foe kind, Vector3 at, float scale)
+    public void Spawn(Foe kind, Vector3 at, float scale, int rival = -1)
     {
-        var e = Enemy.Create(this, kind, scale);
+        var e = Enemy.Create(this, kind, scale, rival, Encounter?.Element);
         e.Position = at;
         Enemies.Add(e);
         AddChild(e);
@@ -463,7 +463,8 @@ public partial class Battle : Node3D
         {
             if (stage >= Encounter.Waves.Length) { Finish(true); return; }
             wave = Encounter.Waves[stage++];
-            scale = 1 + (Mode == Mode.Arcade ? System.Array.IndexOf(Encounters.Arcade, Encounter) * .08f : .2f);
+            scale = Mode == Mode.Arcade ? 1 + System.Array.IndexOf(Encounters.Arcade, Encounter) * .08f
+                : Mode == Mode.BossRush ? 1.2f : Encounter.Power;
         }
         Wave++;
         if (wave.Length == 0) return;
@@ -471,9 +472,10 @@ public partial class Battle : Node3D
         float turn = (float)rng.NextDouble() * Mathf.Tau;
         for (int i = 0; i < wave.Length; i++)
         {
+            int rival = wave[i] == Foe.Clone && Encounter?.Rivals is { Length: > 0 } list ? list[rivalsSent++ % list.Length] : -1;
             var at = new Vector3(0, 0, wave.Length == 1 ? 9 : 13).Rotated(Vector3.Up, turn + i * Mathf.Tau / wave.Length);
             if (at.DistanceTo(Active.Position) < 6) at = -at;
-            Spawn(wave[i], at, scale);
+            Spawn(wave[i], at, scale, rival);
         }
         if (Wave > 1) foreach (var t in Team) if (!t.Dead) t.Heal(12);
     }
@@ -504,6 +506,7 @@ public partial class Battle : Node3D
         }
         if (Over) return;
         Elapsed += dt;
+        if (Encounter is { TimeLimit: > 0 } && Elapsed > Encounter.TimeLimit) { Say("TIME UP", Colors.Red); Finish(false); return; }
         SwitchCd -= dt;
         if ((comboTime -= dt) <= 0) Combo = 0;
         foreach (var f in Team) f.Cooldowns(dt);

@@ -1,48 +1,36 @@
 using System;
+using System.Collections.Generic;
 using Godot;
 
-/// Menu backdrop: dusk ink, brush slashes and drifting embers, all drawn in code.
+/// Menu backdrop: a pre-painted ink picture plus a few drifting embers, so menus stay quick.
 public partial class InkBackdrop : Control
 {
-    float t, since;
+    float t;
 
     public override void _Ready()
     {
         MouseFilter = MouseFilterEnum.Ignore;
         SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        var art = new TextureRect { Texture = GD.Load<Texture2D>("res://art/backdrop.jpg"), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCovered, MouseFilter = MouseFilterEnum.Ignore, ShowBehindParent = true };
+        art.SetAnchorsPreset(LayoutPreset.FullRect);
+        AddChild(art);
     }
 
     public override void _Process(double delta)
     {
         t += (float)delta;
-        // Embers only need a gentle refresh.
-        if ((since += (float)delta) < .033f) return;
-        since = 0;
         QueueRedraw();
     }
 
     public override void _Draw()
     {
-        var s = Size;
-        Vector2 P(float x, float y) => new(x * s.X, y * s.Y);
-        DrawRect(new Rect2(Vector2.Zero, s), new Color("15101c"));
-        DrawPolygon(new[] { P(.52f, 0), P(1, 0), P(1, 1), P(.32f, 1) }, new[] { new Color("5a1c0c"), new Color("8a2a0a"), new Color("2a0c0c"), new Color("1c0c10") });
-        DrawColoredPolygon(new[] { P(.50f, 0), P(.515f, 0), P(.315f, 1), P(.29f, 1) }, Ui.Orange);
-        DrawColoredPolygon(new[] { P(.468f, 0), P(.475f, 0), P(.265f, 1), P(.255f, 1) }, new Color(Ui.Paper, .7f));
-        // Ink blots, the same every frame.
-        var rnd = new Random(7);
-        for (int i = 0; i < 46; i++)
-        {
-            float x = (float)rnd.NextDouble(), y = (float)rnd.NextDouble();
-            float r = 2 + MathF.Pow((float)rnd.NextDouble(), 3) * 46;
-            DrawCircle(P(x, i % 2 == 0 ? y * .16f : 1 - y * .16f), r, new Color(0, 0, 0, .3f));
-        }
-        for (int i = 0; i < 40; i++)
+        var rnd = new Random(11);
+        for (int i = 0; i < 18; i++)
         {
             float x = (float)rnd.NextDouble(), y = (float)rnd.NextDouble(), v = .03f + (float)rnd.NextDouble() * .07f;
             float up = Mathf.PosMod(y - t * v, 1);
-            var at = P(x + MathF.Sin(t * .7f + i) * .012f, up);
-            DrawLine(at, at + new Vector2(3, -9), new Color(1, .62f, .2f, .55f * up), 3);
+            var at = new Vector2((x + MathF.Sin(t * .7f + i) * .012f) * Size.X, up * Size.Y);
+            DrawRect(new Rect2(at, new Vector2(3, 8)), new Color(1, .62f, .2f, .6f * up));
         }
     }
 }
@@ -107,7 +95,7 @@ public partial class FighterSelect : Control
         for (int i = 0; i < Fighters.All.Length; i++)
         {
             int k = i;
-            var b = Ui.Button("", () => Pick(k), 112, 112);
+            var b = Ui.Quick(Ui.Button("", () => Pick(k), 112, 112));
             b.AddChild(Picture(Portrait(i)));
             var name = Ui.Label(Fighters.All[i].Name, 17, Colors.White);
             name.SetAnchorsPreset(LayoutPreset.BottomWide);
@@ -134,12 +122,12 @@ public partial class FighterSelect : Control
         for (int i = 0; i < 3; i++)
         {
             int k = i;
-            slots[i] = Ui.Button("", () => { slot = k; Show(Save.Data.Team[k]); Refresh(); }, 208, 88);
+            slots[i] = Ui.Quick(Ui.Button("", () => { slot = k; Show(Save.Data.Team[k]); Refresh(); }, 208, 88));
             bottom.AddChild(slots[i]);
         }
         bottom.AddChild(new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore });
-        var back = Ui.Button("BACK", () => Back(), 160, 70);
-        var next = Ui.Button("NEXT  >>", () => Next(), 240, 70);
+        var back = Ui.Quick(Ui.Button("BACK", () => Back(), 160, 70));
+        var next = Ui.Quick(Ui.Button("NEXT  >>", () => Next(), 240, 70));
         back.SizeFlagsVertical = next.SizeFlagsVertical = SizeFlags.ShrinkCenter;
         next.AddThemeFontSizeOverride("font_size", 30);
         bottom.AddChild(back);
@@ -152,7 +140,7 @@ public partial class FighterSelect : Control
     SubViewportContainer Preview()
     {
         var holder = new SubViewportContainer { Stretch = true, SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
-        var view = new SubViewport { TransparentBg = true, OwnWorld3D = true, Msaa3D = Save.Data.Quality > 0 ? Viewport.Msaa.Msaa2X : Viewport.Msaa.Disabled };
+        var view = new SubViewport { TransparentBg = true, OwnWorld3D = true, Msaa3D = Save.Data.Quality > 1 ? Viewport.Msaa.Msaa2X : Viewport.Msaa.Disabled };
         holder.AddChild(view);
         view.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-35, -40, 0), LightEnergy = 1.2f });
         stage = new Node3D();
@@ -188,6 +176,7 @@ public partial class FighterSelect : Control
         rig = Rig.Build(Model(fighter), f.Color);
         stage.AddChild(rig);
         rig.Perform("skill", .45f, 1.1f);
+        rig.Posing = true;
         yaw = 20;
         // Broad fighters need the camera a step further back.
         camera.Position = new Vector3(0, 1.55f, 4.4f + (f.Bulk - 1) * 1.6f);
@@ -303,7 +292,7 @@ public partial class StageSelect : Control
         for (int i = 0; i < Arenas.All.Length; i++)
         {
             int k = i;
-            var b = Ui.Button("", () => Pick(k), 184, 104);
+            var b = Ui.Quick(Ui.Button("", () => Pick(k), 184, 104));
             var pic = new TextureRect { Texture = Shot(i), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCovered, MouseFilter = MouseFilterEnum.Ignore };
             pic.SetAnchorsPreset(LayoutPreset.FullRect);
             b.AddChild(pic);
@@ -341,5 +330,76 @@ public partial class StageSelect : Control
             frame.SetBorderWidthAll(i == arena ? 6 : 2);
             marks[i].AddThemeStyleboxOverride("panel", frame);
         }
+    }
+}
+
+/// Free battle: tap up to three rivals in the order you want to face them.
+public partial class RivalSelect : Control
+{
+    public Action<int[]> Go;
+    public Action Back;
+    readonly List<int> picked = new();
+    readonly Button[] tiles = new Button[Fighters.All.Length];
+    readonly Label[] badges = new Label[Fighters.All.Length];
+    Button next, difficulty;
+    static readonly string[] Levels = { "EASY", "NORMAL", "HARD" };
+
+    public override void _Ready()
+    {
+        SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+        MouseFilter = MouseFilterEnum.Ignore;
+        var page = Ui.Column();
+        page.SetAnchorsPreset(LayoutPreset.FullRect);
+        page.Alignment = BoxContainer.AlignmentMode.Center;
+        AddChild(page);
+        page.AddChild(Ui.Label("CHOOSE YOUR RIVALS", 40, Ui.Orange));
+        page.AddChild(Ui.Label("Up to three, fought one after another", 20, Ui.Paper));
+        var grid = new GridContainer { Columns = 6, SizeFlagsHorizontal = SizeFlags.ShrinkCenter };
+        grid.AddThemeConstantOverride("h_separation", 10);
+        grid.AddThemeConstantOverride("v_separation", 10);
+        page.AddChild(grid);
+        for (int i = 0; i < Fighters.All.Length; i++)
+        {
+            int k = i;
+            var b = Ui.Quick(Ui.Button("", () => Toggle(k), 160, 160));
+            var face = new TextureRect { Texture = FighterSelect.Portrait(i), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCovered, MouseFilter = MouseFilterEnum.Ignore };
+            face.SetAnchorsPreset(LayoutPreset.FullRect);
+            b.AddChild(face);
+            var name = Ui.Label(Fighters.All[i].Name, 20, Colors.White);
+            name.SetAnchorsPreset(LayoutPreset.BottomWide);
+            name.OffsetTop = -30;
+            b.AddChild(name);
+            badges[i] = Ui.Label("", 34, Ui.Orange);
+            badges[i].Position = new Vector2(10, 2);
+            b.AddChild(badges[i]);
+            tiles[i] = b;
+            grid.AddChild(b);
+        }
+        difficulty = Ui.Quick(Ui.Button("", () => { Save.Data.Difficulty = (Save.Data.Difficulty + 1) % 3; Save.Write(); Refresh(); }, 240, 72));
+        next = Ui.Quick(Ui.Button("NEXT  >>", () => Go(picked.ToArray()), 260, 72));
+        page.AddChild(Ui.Row(Ui.Quick(Ui.Button("BACK", () => Back(), 180, 72)), difficulty,
+            Ui.Quick(Ui.Button("RANDOM", () => { picked.Clear(); for (int i = 0; i < 3; i++) picked.Add(GD.RandRange(0, Fighters.All.Length - 1)); Refresh(); }, 220, 72)), next));
+        Refresh();
+    }
+
+    void Toggle(int fighter)
+    {
+        if (!picked.Remove(fighter) && picked.Count < 3) picked.Add(fighter);
+        Refresh();
+    }
+
+    void Refresh()
+    {
+        for (int i = 0; i < tiles.Length; i++)
+        {
+            var f = Fighters.All[i];
+            int at = picked.IndexOf(i);
+            var frame = new StyleBoxFlat { BgColor = f.Color.Darkened(at >= 0 ? .45f : .78f), BorderColor = at >= 0 ? Colors.White : f.Color.Darkened(.3f), CornerRadiusTopLeft = 18, CornerRadiusBottomRight = 18 };
+            frame.SetBorderWidthAll(at >= 0 ? 5 : 2);
+            foreach (var state in new[] { "normal", "hover", "pressed" }) tiles[i].AddThemeStyleboxOverride(state, frame);
+            badges[i].Text = at >= 0 ? (at + 1).ToString() : "";
+        }
+        difficulty.Text = Levels[Save.Data.Difficulty];
+        next.Disabled = picked.Count == 0;
     }
 }

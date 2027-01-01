@@ -49,8 +49,8 @@ void fragment() {
     const string OutlineCode = @"
 shader_type spatial;
 render_mode cull_front, unshaded;
-uniform vec3 rim : source_color;
-void vertex() { VERTEX += NORMAL * 0.011; }
+uniform vec3 rim : source_color; uniform float width = 0.011;
+void vertex() { VERTEX += NORMAL * width; }
 void fragment() { ALBEDO = rim; }";
 
     static Shader toon, glow, outline;
@@ -73,7 +73,7 @@ void fragment() { ALBEDO = rim; }";
 
     static ShaderMaterial Surface(string kind, Color rim, float shade)
     {
-        string key = $"{kind}{rim.ToHtml()}{shade}{Save.Data.Quality > 0}";
+        string key = $"{kind}{rim.ToHtml()}{shade}{Save.Data.Quality}";
         if (materials.TryGetValue(key, out var m)) return m;
         toon ??= new Shader { Code = ToonCode };
         glow ??= new Shader { Code = GlowCode };
@@ -87,10 +87,12 @@ void fragment() { ALBEDO = rim; }";
             m.SetShaderParameter("rim_power", kind == "body" ? .75f : .25f);
             m.SetShaderParameter("gloss", kind == "metal" ? .2f : 0f);
             // Coloured edge light around black bodies keeps silhouettes readable on any arena.
-            if (Save.Data.Quality > 0 && kind == "body")
+            if (Save.Data.Quality > (kind == "body" ? 0 : 1))
             {
+                // Bodies get a glowing edge; on High, clothes and armour also get a thin ink line.
                 var edge = new ShaderMaterial { Shader = outline };
-                edge.SetShaderParameter("rim", rim.Darkened(.1f));
+                edge.SetShaderParameter("rim", kind == "body" ? rim.Darkened(.1f) : new Color("0b0710"));
+                edge.SetShaderParameter("width", kind == "body" ? .011f : .007f);
                 m.NextPass = edge;
             }
         }
@@ -108,6 +110,27 @@ void fragment() { ALBEDO = rim; }";
     float perfT, perfRelease, perfTotal, perfMark, perfLength;
     string current = "";
 
+    /// Turns the outlines off for crowds, where they cost more than they show.
+    public void Inked(bool on)
+    {
+        if (on) return;
+        foreach (var node in FindChildren("*", "MeshInstance3D", true, false))
+        {
+            var mesh = (MeshInstance3D)node;
+            if (mesh.Mesh == null) continue;
+            for (int i = 0; i < mesh.Mesh.GetSurfaceCount(); i++)
+                if (mesh.GetSurfaceOverrideMaterial(i) is ShaderMaterial { NextPass: not null } m)
+                {
+                    var bare = (ShaderMaterial)m.Duplicate();
+                    bare.NextPass = null;
+                    mesh.SetSurfaceOverrideMaterial(i, bare);
+                }
+        }
+    }
+
+    /// Menus hold the fighter in a display stance instead of the battle idle.
+    public bool Posing;
+
     public static Rig Build(string model, Color rim, float shade = 1f, bool particles = true)
     {
         if (!scenes.TryGetValue(model, out var scene)) scenes[model] = scene = GD.Load<PackedScene>($"res://art/characters/{model}.glb");
@@ -124,7 +147,7 @@ void fragment() { ALBEDO = rim; }";
         r.awaken.Visible = false;
         r.anim = (AnimationPlayer)root.FindChild("AnimationPlayer", true, false);
         r.anim.CallbackModeProcess = AnimationMixer.AnimationCallbackModeProcess.Manual;
-        foreach (var name in new[] { "idle", "run", "charge", "jump", "guard" })
+        foreach (var name in new[] { "idle", "run", "charge", "jump", "guard", "pose" })
             r.anim.GetAnimation(name).LoopMode = name == "jump" ? Animation.LoopModeEnum.None : Animation.LoopModeEnum.Linear;
         r.anim.Play("idle");
         r.anim.Advance(GD.Randf() * 2);
@@ -262,8 +285,62 @@ void fragment() { ALBEDO = rim; }";
         else if (charging) Loop("charge", 1, dt, .08);
         else if (airborne) Loop("jump", 1, dt, .1);
         else if (speed > .12f) Loop("run", .7f + speed * .7f, dt);
-        else Loop("idle", 1, dt, .18);
+        else Loop(Posing ? "pose" : "idle", 1, dt, .18);
         Overlay(dt);
+        Trail();
+    }
+
+    // ---------- weapon trail ----------
+    static StandardMaterial3D trailMaterial;
+    readonly List<(Vector3 near, Vector3 far)> trail = new();
+    Skeleton3D skeleton;
+    ImmediateMesh ribbon;
+    int weaponBone = -2;
+
+    /// A fading ribbon in the element's colour behind the weapon while it swings.
+    void Trail()
+    {
+        if (!IsInsideTree()) return;
+        if (weaponBone == -2)
+        {
+            weaponBone = -1;
+            skeleton = FindChildren("*", "Skeleton3D", true, false) is { Count: > 0 } found ? (Skeleton3D)found[0] : null;
+            for (int i = 0; skeleton != null && i < skeleton.GetBoneCount(); i++)
+                if (skeleton.GetBoneName(i).StartsWith("weapon") && skeleton.GetBoneName(i).EndsWith("R")) weaponBone = i;
+        }
+        if (weaponBone < 0) return;
+        if (attackT > 0 || perfT > 0)
+        {
+            var bone = skeleton.GlobalTransform * skeleton.GetBoneGlobalPose(weaponBone);
+            var along = bone.Basis.Y;
+            trail.Add((bone.Origin + along * .3f, bone.Origin + along * 1.15f));
+            if (trail.Count > 9) trail.RemoveAt(0);
+        }
+        else if (trail.Count > 0) trail.RemoveAt(0);
+        else return;
+
+        if (ribbon == null)
+        {
+            trailMaterial ??= new StandardMaterial3D
+            {
+                ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+                BlendMode = BaseMaterial3D.BlendModeEnum.Add, CullMode = BaseMaterial3D.CullModeEnum.Disabled, VertexColorUseAsAlbedo = true,
+            };
+            ribbon = new ImmediateMesh();
+            AddChild(new MeshInstance3D { Mesh = ribbon, TopLevel = true, MaterialOverride = trailMaterial, CastShadow = GeometryInstance3D.ShadowCastingSetting.Off });
+        }
+        ribbon.ClearSurfaces();
+        if (trail.Count < 2) return;
+        ribbon.SurfaceBegin(Mesh.PrimitiveType.TriangleStrip);
+        for (int i = 0; i < trail.Count; i++)
+        {
+            float k = i / (float)(trail.Count - 1);
+            ribbon.SurfaceSetColor(new Color(color, k * .25f));
+            ribbon.SurfaceAddVertex(trail[i].near);
+            ribbon.SurfaceSetColor(new Color(color.Lightened(.5f), k * .8f));
+            ribbon.SurfaceAddVertex(trail[i].far);
+        }
+        ribbon.SurfaceEnd();
     }
 
     public void Overlay(float dt)

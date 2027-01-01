@@ -311,7 +311,8 @@ public partial class Hud : Control
         // Objective tracker under the map.
         int foes = B.Enemies.Count;
         Diamond(new Vector2(34, 196), 9, Gold);
-        Label(B.Mode == Mode.Training ? "Training" : B.Mode == Mode.Survival ? $"Survival  ·  Wave {B.Wave}" : $"Wave {B.Wave}", new Vector2(52, 203), 20, Gold);
+        var objective = B.Mode == Mode.Training ? "Training" : B.Mode == Mode.Survival ? $"Survival  ·  Wave {B.Wave}" : B.Encounter.TimeLimit > 0 ? $"{B.Encounter.Title}  ·  {Mathf.Max(0, Mathf.CeilToInt(B.Encounter.TimeLimit - B.Elapsed))}s" : B.Mode == Mode.TimeAttack ? $"Time  {B.Elapsed:0.0}" : $"Wave {B.Wave}";
+        Label(objective, new Vector2(52, 203), 20, Gold);
         if (B.Mode != Mode.Training) Label(foes > 0 ? $"Defeat the enemies ({foes} left)" : "Stand ready", new Vector2(52, 228), 17, Ivory);
 
         if (B.Combo > 1) { Text($"{B.Combo}", new Vector2(size.X - 380, 130), 46, Gold, 200); Text("HITS", new Vector2(size.X - 380, 164), 18, Ivory, 200); }
@@ -325,7 +326,13 @@ public partial class Hud : Control
             DrawColoredPolygon(new[] { new Vector2(0, y + 20), new Vector2(size.X * slide, y - 20), new Vector2(size.X * slide, y + 80), new Vector2(0, y + 120) }, new Color(B.CutInColor.Darkened(.55f), .8f));
             DrawLine(new Vector2(0, y + 20), new Vector2(size.X * slide, y - 20), B.CutInColor, 5);
             DrawLine(new Vector2(0, y + 120), new Vector2(size.X * slide, y + 80), B.CutInColor, 5);
-            Emblem(f.Def.Element, new Vector2(size.X * .5f * slide - 300, y + 50), 44, B.CutInColor.Lightened(.3f));
+            // Speed lines racing across the band, then the fighter's face punching in.
+            for (int i = 0; i < 14; i++)
+            {
+                float sx = Mathf.PosMod(i * 211 - B.CutInTime * 2600, size.X), sy = y + 6 + i * 7 - sx / size.X * 40;
+                DrawLine(new Vector2(sx, sy), new Vector2(sx + 90 + i * 9, sy - 4), new Color(1, 1, 1, .28f), 2);
+            }
+            DrawTextureRect(FighterSelect.Portrait(f.Index), new Rect2(size.X * .5f * slide - 500, y - 100, 250, 250), false);
             Text(B.CutIn, new Vector2(size.X * .5f * slide, y + 50), 60, Colors.White);
         }
         if (B.Clashing)

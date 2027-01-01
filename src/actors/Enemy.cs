@@ -4,6 +4,7 @@ public partial class Enemy : Actor
 {
     enum State { Spawn, Approach, Strafe, Windup, Recover, Retreat }
     public Foe Kind;
+    public bool Rival;
     public string Title;
     public Element Element;
     public float Scale3 = 1;
@@ -16,7 +17,7 @@ public partial class Enemy : Actor
     float t = .8f, cooldown, speed = 3, range = 2, power = 1, strafeDir = 1, dodgeCd, ultimateCd = 9;
     int pattern;
 
-    public static Enemy Create(Battle b, Foe kind, float scale)
+    public static Enemy Create(Battle b, Foe kind, float scale, int fighter = -1, Element? forced = null)
     {
         var e = new Enemy { B = b, Kind = kind, power = .75f + scale * .25f };
         var pick = (Element)(GD.Randi() % Fighters.All.Length);
@@ -35,6 +36,17 @@ public partial class Enemy : Actor
             case Foe.Catalyst: Set("The Catalyst", Element.Fire, 1900, 3.4f, 9, 280, 8); e.Boss = true; e.Flying = true; break;
             case Foe.Dummy: Set("Training Dummy", Element.Earth, 4000, 0, 0, 100, 1.5f); break;
         }
+        if (forced is Element only) e.Element = only;
+        if (fighter >= 0)
+        {
+            // A named rival: that fighter's look, element and rough build.
+            var def = Fighters.All[fighter];
+            e.Rival = true;
+            e.Title = def.Name;
+            e.Element = def.Element;
+            e.MaxHp = def.Hp * 3.4f * scale;
+            e.speed = def.Speed * .7f;
+        }
         e.Hp = e.MaxHp;
         return e;
     }
@@ -50,7 +62,7 @@ public partial class Enemy : Actor
         // A corrupted echo is the fighter's own model, darkened.
         model = Kind == Foe.Clone ? Element.ToString().ToLowerInvariant() : Kind.ToString().ToLowerInvariant();
         var rim = Kind is Foe.Elementless ? new Color("8a7ab0") : Kind is Foe.Dummy ? new Color("c8a860") : element;
-        rig = Rig.Build(model, rim, Kind == Foe.Clone ? .45f : 1f, Boss || Kind is Foe.Wisp or Foe.Elite);
+        rig = Rig.Build(model, rim, Kind == Foe.Clone && !Rival ? .45f : 1f, Boss || Kind is Foe.Wisp or Foe.Elite);
         rig.Scale = Vector3.One * size;
         AddChild(rig);
         if (Kind is Foe.Clone or Foe.Catalyst) rig.Aura(element, model);

@@ -8,7 +8,10 @@ public partial class Main : Node
     Battle battle;
     CanvasLayer layer, hudLayer;
     Control screen;
-    Texture2D art;
+    CanvasLayer loadLayer;
+    Action pending;
+    int pendingFrames;
+    readonly Random dice = new();
 
     public override void _Ready()
     {
@@ -17,20 +20,25 @@ public partial class Main : Node
         Engine.MaxFps = 60;
         Save.Load();
         AddChild(new Audio());
-        art = GD.Load<Texture2D>("res://art/title.jpg");
         hudLayer = new CanvasLayer { Layer = 1 };
         AddChild(hudLayer);
         Hud = new Hud { ProcessMode = ProcessModeEnum.Pausable, Visible = false, OnPause = Pause };
         hudLayer.AddChild(Hud);
         layer = new CanvasLayer { Layer = 2 };
         AddChild(layer);
-        Title();
+        loadLayer = new CanvasLayer { Layer = 3 };
+        AddChild(loadLayer);
+        // Everything menus and fights need is pulled in up front, behind the title art.
+        var boot = new BootScreen();
+        boot.Done = () => { Title(); boot.FadeAway(); };
+        loadLayer.AddChild(boot);
     }
 
     public override void _Notification(int what)
     {
         if (what == NotificationWMGoBackRequest)
         {
+            if (pending != null || screen == null && battle == null) return;
             if (battle != null && screen == null) Pause();
             else if (battle != null) Resume();
             else Title();
@@ -85,19 +93,23 @@ public partial class Main : Node
     {
         EndBattle();
         Audio.Music("menu");
-        var s = Screen(false);
-        s.AddChild(new InkBackdrop());
-        // Full artwork, uncropped, on the left; menu banners on the right.
-        var logo = new TextureRect { Texture = art, ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered };
-        logo.SetAnchorsPreset(Control.LayoutPreset.FullRect);
-        logo.AnchorRight = .6f;
-        logo.OffsetLeft = logo.OffsetTop = 24;
-        logo.OffsetBottom = -24;
+        var s = Screen();
+        // The roster turns on a stage where the artwork used to be.
+        var carousel = new Carousel { Chosen = () => FighterSelect(() => StageSelect(Title, "DONE"), Title) };
+        carousel.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+        carousel.AnchorRight = .64f;
+        carousel.OffsetTop = 130;
+        s.AddChild(carousel);
+        var logo = new TextureRect { Texture = GD.Load<Texture2D>("res://art/logo.png"), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = Control.MouseFilterEnum.Ignore };
+        logo.SetAnchorsPreset(Control.LayoutPreset.TopWide);
+        logo.AnchorRight = .64f;
+        logo.OffsetTop = 4;
+        logo.OffsetBottom = 196;
         s.AddChild(logo);
         var menu = Ui.Column(
             Banner("ARCADE", "Fight your way through the realms", Arcade),
-            Banner("SURVIVAL", "Endless waves", () => FighterSelect(() => StageSelect(() => Start(Mode.Survival, null, Save.Data.Arena)), Title)),
-            Banner("BOSS RUSH", "Only the strongest", BossRush),
+            Banner("FREE BATTLE", "Pick your rivals", () => FighterSelect(Rivals, Title)),
+            Banner("GAME MODES", "Survival, trials, cups and more", Modes),
             Banner("TRAINING", "Learn every move", Guide),
             Banner("FIGHTERS", "Build your team of three", () => FighterSelect(() => StageSelect(Title, "DONE"), Title)),
             Banner("SETTINGS", "Quality, sound, controls", () => Settings(false)));
@@ -106,20 +118,96 @@ public partial class Main : Node
         menu.GrowVertical = Control.GrowDirection.Both;
         menu.OffsetRight = -64;
         s.AddChild(menu);
-        for (int i = 0; i < menu.GetChildCount(); i++)
+    }
+
+    // ---------- modes ----------
+    void Modes()
+    {
+        var v = Body("GAME MODES");
+        var grid = new GridContainer { Columns = 2, SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
+        grid.AddThemeConstantOverride("h_separation", 28);
+        grid.AddThemeConstantOverride("v_separation", 14);
+        v.AddChild(grid);
+        var d = Save.Data;
+        int stars = 0;
+        foreach (var n in d.TrialStars) stars += n;
+        grid.AddChild(Card("SURVIVAL", $"Endless waves  ·  best {d.BestWave}", () => FighterSelect(() => StageSelect(() => Start(Mode.Survival, null, Save.Data.Arena)), Modes)));
+        grid.AddChild(Card("TOURNAMENT", $"Three rounds to the cup  ·  won {d.CupsWon}", () => FighterSelect(() => Start(Mode.Tournament, Encounters.Tournament(0, dice), -1), Modes)));
+        grid.AddChild(Card("SPIRAL TRIAL", $"Timed floors  ·  {stars}/36 stars", Trials));
+        grid.AddChild(Card("ELEMENT DOMAINS", "One element, triple experience", Domains));
+        grid.AddChild(Card("TIME ATTACK", "Fell a boss as fast as you can", TimeAttack));
+        grid.AddChild(Card("BOSS RUSH", "Only the strongest", BossRush));
+        var lan = Card("LAN BATTLE", "Multiplayer  ·  coming soon", () => { });
+        lan.Disabled = true;
+        grid.AddChild(lan);
+        grid.AddChild(Ui.Quick(Ui.Button("BACK", Title, 420, 84)));
+    }
+
+    static Button Card(string title, string note, Action run)
+    {
+        var b = Banner(title, note, run);
+        b.CustomMinimumSize = new Vector2(460, 84);
+        return b;
+    }
+
+    void Rivals()
+    {
+        var s = Screen();
+        s.AddChild(new RivalSelect { Back = () => FighterSelect(Rivals, Title), Go = rivals => StageSelect(() =>
+            Start(Mode.Versus, Encounters.Versus(rivals, Save.Data.Arena, new[] { .75f, 1f, 1.4f }[Save.Data.Difficulty]), Save.Data.Arena)) });
+    }
+
+    void Trials()
+    {
+        var v = Body("SPIRAL TRIAL");
+        var grid = new GridContainer { Columns = 4, SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
+        grid.AddThemeConstantOverride("h_separation", 18);
+        grid.AddThemeConstantOverride("v_separation", 14);
+        v.AddChild(grid);
+        var stars = Save.Data.TrialStars;
+        for (int i = 0; i < Encounters.Floors; i++)
         {
-            // Banners snap in one after another.
-            var item = menu.GetChild<Control>(i);
-            item.Modulate = new Color(1, 1, 1, 0);
-            var tween = item.CreateTween();
-            tween.TweenInterval(.05 + i * .05);
-            tween.TweenProperty(item, "modulate:a", 1f, .18);
+            int floor = i;
+            var b = Ui.Quick(Ui.Button($"FLOOR {i + 1}\n{new string('*', stars[i])}{new string('-', 3 - stars[i])}", () => FighterSelect(() => Start(Mode.Trial, Encounters.Trial(floor), -1), Trials), 230, 110));
+            b.Disabled = i > 0 && stars[i - 1] == 0;
+            grid.AddChild(b);
         }
+        v.AddChild(Ui.Row(Ui.Quick(Ui.Button("BACK", Modes, 220))));
+    }
+
+    void Domains()
+    {
+        var v = Body("ELEMENT DOMAINS");
+        var grid = new GridContainer { Columns = 4, SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
+        grid.AddThemeConstantOverride("h_separation", 18);
+        grid.AddThemeConstantOverride("v_separation", 14);
+        v.AddChild(grid);
+        foreach (var f in Fighters.All)
+        {
+            var element = f.Element;
+            var b = Ui.Quick(Ui.Button(element.ToString().ToUpperInvariant(), () => FighterSelect(() => Start(Mode.Domain, Encounters.Domain(element, dice.Next(Arenas.All.Length)), -1), Domains), 230, 90));
+            b.AddThemeColorOverride("font_color", f.Color.Lightened(.25f));
+            grid.AddChild(b);
+        }
+        grid.AddChild(Ui.Quick(Ui.Button("BACK", Modes, 230, 90)));
+    }
+
+    void TimeAttack()
+    {
+        var v = Body("TIME ATTACK");
+        v.Alignment = BoxContainer.AlignmentMode.Center;
+        for (int i = 0; i < Encounters.Timed.Length; i++)
+        {
+            var e = Encounters.Timed[i];
+            float best = Save.Data.BestTimes[i];
+            v.AddChild(Ui.Row(Ui.Quick(Ui.Button($"{e.Title}   {(best > 0 ? $"best {best:0.0}s" : "no record")}", () => FighterSelect(() => Start(Mode.TimeAttack, e, e.Arena), TimeAttack), 620, 76))));
+        }
+        v.AddChild(Ui.Row(Ui.Quick(Ui.Button("BACK", Modes, 220))));
     }
 
     static Button Banner(string title, string note, Action run)
     {
-        var b = Ui.Button("", run, 420, 78);
+        var b = Ui.Quick(Ui.Button("", run, 420, 78));
         var name = Ui.Label(title, 32, Ui.Paper);
         name.HorizontalAlignment = HorizontalAlignment.Left;
         var small = Ui.Label(note, 17, new Color("ffc27a"));
@@ -165,7 +253,7 @@ public partial class Main : Node
         var v = Body("BOSS RUSH");
         foreach (var e in Encounters.BossRush)
             v.AddChild(Ui.Row(Ui.Button($"{e.Title}  -  {Arenas.All[e.Arena].Name}", () => Start(Mode.BossRush, e, e.Arena), 620)));
-        v.AddChild(Ui.Row(Ui.Button("CHANGE TEAM", () => FighterSelect(BossRush, BossRush), 280), Ui.Button("BACK", Title, 200)));
+        v.AddChild(Ui.Row(Ui.Button("CHANGE TEAM", () => FighterSelect(BossRush, BossRush), 280), Ui.Button("BACK", Modes, 200)));
     }
 
     public const string Manual =
@@ -249,6 +337,12 @@ public partial class Main : Node
     /// Dynamic resolution: gives up sharpness before it gives up frame rate.
     public override void _Process(double delta)
     {
+        if (pending != null && ++pendingFrames > 3)
+        {
+            var build = pending;
+            pending = null;
+            build();
+        }
         if (battle == null || screen != null) { sampleFrames = 0; return; }
         ulong now = Time.GetTicksMsec();
         if (sampleFrames++ == 0) { sampleStart = now; return; }
@@ -260,11 +354,22 @@ public partial class Main : Node
         if (!Mathf.IsEqualApprox(next, scale)) GetViewport().Scaling3DScale = scale = next;
     }
 
+    /// Shows the loading card, then builds the fight once the card is on screen.
     public void Start(Mode mode, Encounter encounter, int arena)
     {
+        if (pending != null) return;
+        if (arena < 0) arena = encounter.Arena;
         EndBattle();
         screen?.QueueFree();
         screen = null;
+        var card = new LoadingCard { Arena = arena, Title = encounter?.Title ?? mode.ToString() };
+        loadLayer.AddChild(card);
+        pendingFrames = 0;
+        pending = () => { Begin(mode, encounter, arena); card.FadeAway(); };
+    }
+
+    void Begin(Mode mode, Encounter encounter, int arena)
+    {
         ApplyQuality();
         battle = new Battle { Game = this, Mode = mode, Encounter = encounter, ArenaIndex = arena, ProcessMode = ProcessModeEnum.Pausable };
         AddChild(battle);
@@ -319,12 +424,42 @@ public partial class Main : Node
             if (won) d.ArcadeCleared = Mathf.Max(d.ArcadeCleared, index + 1);
         }
         if (mode == Mode.BossRush && won) d.BossRushCleared++;
+        string extra = "";
+        Encounter following = null;
+        string followText = "";
+        if (won && mode == Mode.Trial)
+        {
+            float left = encounter.TimeLimit - from.Elapsed;
+            int stars = left > encounter.TimeLimit * .45f ? 3 : left > encounter.TimeLimit * .2f ? 2 : 1;
+            d.TrialStars[encounter.Floor] = Mathf.Max(d.TrialStars[encounter.Floor], stars);
+            extra = $"{new string('*', stars)}  {stars} of 3 stars";
+            if (encounter.Floor + 1 < Encounters.Floors) (following, followText) = (Encounters.Trial(encounter.Floor + 1), $"FLOOR {encounter.Floor + 2}");
+        }
+        if (won && mode == Mode.Tournament)
+        {
+            if (encounter.Floor < 2) (following, followText) = (Encounters.Tournament(encounter.Floor + 1, dice), "NEXT: " + Encounters.CupRounds[encounter.Floor + 1]);
+            else { d.CupsWon++; extra = "The cup is yours!"; }
+        }
+        if (won && mode == Mode.Domain)
+        {
+            foreach (var i in d.Team) d.Xp[i] += 240;
+            extra = "Domain cleared  ·  +240 experience to your team";
+        }
+        if (won && mode == Mode.TimeAttack)
+        {
+            int slot = System.Array.IndexOf(Encounters.Timed, encounter);
+            bool record = d.BestTimes[slot] <= 0 || from.Elapsed < d.BestTimes[slot];
+            if (record) d.BestTimes[slot] = from.Elapsed;
+            extra = record ? "NEW RECORD!" : $"Record {d.BestTimes[slot]:0.0}s";
+        }
         Save.Write();
         GetTree().Paused = true;
         Hud.Visible = false;
         var v = Body(won ? "VICTORY" : mode == Mode.Survival ? "SURVIVAL OVER" : "DEFEATED", false);
         v.Alignment = BoxContainer.AlignmentMode.Center;
         v.AddChild(Ui.Label($"Time {from.Elapsed:0}s    Best combo {from.BestCombo}" + (mode == Mode.Survival ? $"    Waves cleared {from.Wave - 1} (best {d.BestWave})" : ""), 26));
+        if (extra != "") v.AddChild(Ui.Label(extra, 30, Colors.Gold));
+        if (following != null) v.AddChild(Ui.Row(Ui.Button(followText, () => Start(mode, following, -1), 420)));
         if (won && index >= 0 && index + 1 < Encounters.Arcade.Length)
         {
             var next = Encounters.Arcade[index + 1];

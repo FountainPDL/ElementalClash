@@ -25,6 +25,10 @@ public class SaveData
     public int BestWave { get; set; }
     public int ArcadeCleared { get; set; }
     public int BossRushCleared { get; set; }
+    public int[] TrialStars { get; set; } = new int[12];
+    public float[] BestTimes { get; set; } = new float[2];
+    public int CupsWon { get; set; }
+    public int Difficulty { get; set; } = 1;
 }
 
 public static class Save
@@ -45,6 +49,12 @@ public static class Save
             System.Array.Resize(ref xp, Fighters.All.Length);
             d.Xp = xp;
             d.Layout ??= new();
+            var stars = d.TrialStars ?? new int[12];
+            System.Array.Resize(ref stars, 12);
+            d.TrialStars = stars;
+            var times = d.BestTimes ?? new float[2];
+            System.Array.Resize(ref times, 2);
+            d.BestTimes = times;
             Data = d;
         }
         catch (System.Exception e) { GD.PushWarning("Save unreadable: " + e.Message); }

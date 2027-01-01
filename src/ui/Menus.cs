@@ -49,6 +49,9 @@ public static class Ui
         return b;
     }
 
+    /// Acts on touch-down instead of on release. Not for buttons inside scrolling lists.
+    public static Button Quick(Button b) { b.ActionMode = BaseButton.ActionModeEnum.Press; return b; }
+
     public static Label Label(string text, int size = 24, Color? color = null, bool wrap = false)
     {
         var l = new Label { Text = text, HorizontalAlignment = HorizontalAlignment.Center };

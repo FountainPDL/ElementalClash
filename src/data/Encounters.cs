@@ -1,11 +1,20 @@
 using System.Collections.Generic;
 
-public enum Mode { Training, Arcade, Survival, BossRush }
+public enum Mode { Training, Arcade, Survival, BossRush, Versus, Tournament, Trial, Domain, TimeAttack }
 public enum Foe { Elementless, Caster, Bulwark, Flanker, Warden, Wisp, Elite, Clone, Titan, Catalyst, Dummy }
 
 /// Story-ready records: a campaign can be a list of Encounters with its own dialogue and arena.
 public record Line(string Speaker, string Text);
-public record Encounter(string Title, int Arena, Foe[][] Waves, Line[] Intro);
+public record Encounter(string Title, int Arena, Foe[][] Waves, Line[] Intro)
+{
+    /// Fighters that the Clone entries in Waves stand for, in order; empty means random echoes.
+    public int[] Rivals { get; init; }
+    /// When set, every foe takes this element.
+    public Element? Element { get; init; }
+    public float Power { get; init; } = 1;
+    public float TimeLimit { get; init; }
+    public int Floor { get; init; }
+}
 
 public static class Encounters
 {
@@ -46,4 +55,48 @@ public static class Encounters
         for (int i = 0; i < list.Length; i++) list[i] = pool[r.Next(pool.Count)];
         return list;
     }
+
+    // ---------- generated modes ----------
+    static Line[] Say(string text) => new[] { L("Announcer", text) };
+    static Foe[][] Rounds(params int[] sizes) => System.Array.ConvertAll(sizes, n => { var w = new Foe[n]; System.Array.Fill(w, Foe.Clone); return w; });
+    static string Name(int fighter) => Fighters.All[fighter].Name;
+
+    /// One on one against up to three chosen rivals.
+    public static Encounter Versus(int[] rivals, int arena, float power) =>
+        new("Free Battle", arena, Rounds(System.Array.ConvertAll(rivals, _ => 1)), Say($"Your challenger: {Name(rivals[0])}.")) { Rivals = rivals, Power = power };
+
+    public static readonly string[] CupRounds = { "Quarter-final", "Semi-final", "Final" };
+
+    public static Encounter Tournament(int round, System.Random r)
+    {
+        var sizes = round == 0 ? new[] { 1 } : round == 1 ? new[] { 1, 1 } : new[] { 1, 2 };
+        int total = round == 0 ? 1 : round == 1 ? 2 : 3;
+        var rivals = new int[total];
+        for (int i = 0; i < total; i++) rivals[i] = r.Next(Fighters.All.Length);
+        return new(CupRounds[round], r.Next(Arenas.All.Length), Rounds(sizes), Say($"{CupRounds[round]}. {Name(rivals[0])} steps forward.")) { Rivals = rivals, Power = .8f + round * .15f, Floor = round };
+    }
+
+    public const int Floors = 12;
+
+    public static Encounter Trial(int floor)
+    {
+        var r = new System.Random(1000 + floor);
+        var waves = new Foe[floor % 4 == 3 ? 3 : 2][];
+        for (int i = 0; i < waves.Length; i++) waves[i] = Survival(2 + floor + i, r);
+        if (floor % 4 == 3) waves[2] = W(floor == 11 ? Foe.Catalyst : floor == 7 ? Foe.Titan : Foe.Clone);
+        return new($"Floor {floor + 1}", (floor * 5 + 2) % Arenas.All.Length, waves, Say("Beat the floor before the clock runs out.")) { Floor = floor, Power = .75f + floor * .06f, TimeLimit = 100 + floor * 8 };
+    }
+
+    public static Encounter Domain(Element element, int arena)
+    {
+        var r = new System.Random((int)element);
+        return new($"{element} Domain", arena, new[] { Survival(3, r), Survival(6, r), W(El, Foe.Clone) }, Say($"Everything here is {element}. Answer it with another element."))
+            { Element = element, Rivals = new[] { (int)element } };
+    }
+
+    public static readonly Encounter[] Timed =
+    {
+        new("Titan Sprint", 0, new[] { W(Foe.Titan) }, Say("The clock is running.")),
+        new("Catalyst Sprint", 14, new[] { W(Foe.Catalyst) }, Say("The clock is running.")),
+    };
 }

@@ -1092,6 +1092,29 @@ def signature(arm, S, ready):
     keys += [(33, merge(rise, {"float": (0, 0, 5)}), lift(height + .06)), (36, release, lift(low)), (48, release, lift(low + .02)), (60, turned(ready, release.get("root", (0, 0, 0))[2]), {})]
     clip(arm, "burst", keys)
 
+    # "pose": a held stance that shows the fighter off in menus.
+    shoulder = p(hp=(0, 0, -.35), c=(.06, 0, -.25), h=(-.05, 0, .55), aR=(2.35, -.45, 0), fR=(1.5, 0, 0), wR=(-2.0, 0, 0), aL=(.25, .55, 0), fL=(1.5, 0, 0),
+                 tR=(-.05, -.2, 0), sR=(-.05, 0, 0), tL=(.35, .22, 0), sL=(-.5, 0, 0), t1=(-.35, 0, .2))
+    salute = p(c=(.14, 0, -.2), h=(.12, 0, .25), aR=(.2, -1.15, 0), fR=(.2, 0, 0), wR=(-.5, 0, -.3), aL=(1.35, .15, -.3), fL=(1.25, 0, 0),
+               tR=(-.08, -.22, 0), tL=(.18, .22, 0), sL=(-.2, 0, 0), t1=(-.45, 0, 0), t2=(-.4, 0, 0), dR=(0, -.45, 0), dL=(0, .45, 0))
+    dance = p(hp=(0, 0, .25), c=(.12, .12, .2), h=(-.05, -.1, -.25), aR=(2.5, -.9, 0), fR=(.6, 0, 0), aL=(.5, 1.35, 0), fL=(.3, 0, 0),
+              tR=(.85, -.05, 0), sR=(-1.65, 0, 0), tL=(-.08, .1, 0), t1=(-.5, 0, .4), t2=(-.4, 0, .4), dR=(0, -.9, 0), dL=(0, .6, 0))
+    ready_low = p(hp=(0, 0, -.4), c=(-.35, 0, -.1), h=(.3, 0, .4), aR=(-.75, -.6, 0), fR=(.5, 0, 0), wR=(-.8, 0, 0), aL=(1.3, .3, 0), fL=(.9, 0, 0),
+                  tR=(-.4, -.3, 0), sR=(-.55, 0, 0), tL=(.95, .3, 0), sL=(-1.2, 0, 0), t1=(-.5, 0, -.3))
+    chosen, depth = {"fire": (salute, -.02), "water": (dance, 0), "lightning": (ready_low, -.24), "ice": (point, -.08), "nature": (dance, 0),
+                     "earth": (cross, -.24), "wind": (dance, .02), "light": (salute, .02), "dark": (shoulder, -.03), "metal": (shoulder, -.04),
+                     "void": (gather, -.08)}.get(kind, (shoulder, -.04))
+    keys = []
+    for i in range(5):
+        s = math.sin(i / 4 * TAU)
+        breath = dict(chosen)
+        chest = breath.get("chest", (0, 0, 0))
+        breath["chest"] = (chest[0] + s * .035, chest[1], chest[2])
+        breath["tail2"] = (-.3 - s * .12, 0, 0)
+        breath["float"] = (0, 0, i / 4 * TAU)
+        keys.append((i * 14, breath, lift(depth + s * .008)))
+    clip(arm, "pose", keys)
+
 
 # -- assembly -----------------------------------------------------------------------
 def armature(name):
