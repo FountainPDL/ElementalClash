@@ -56,6 +56,22 @@ public static class Fighters
     };
 
     public static FighterDef Of(Element e) => All[(int)e];
+
+    /// One or two lines for the character screen, in roster order.
+    public static readonly string[] Bios =
+    {
+        "Fights from the front and burns whatever stands still. Quick strings that end in a heavy blast.",
+        "Keeps foes at ring's length, pulls them where she wants them and mends her team with rain.",
+        "The fastest of them all. Many small strikes, then gone before the answer arrives.",
+        "Patient and exact. Long thrusts, crystal volleys and a ward that holds the line.",
+        "Roots the field and grows it against you. Reaches far and keeps allies standing.",
+        "Slow to start and very hard to stop. Every blow staggers, and the ground joins in.",
+        "Never stays on the floor for long. Gathers foes, lifts them and follows them up.",
+        "A precise blade with a long lunge, radiant beams and a flash that blinds.",
+        "Wide scythe arcs, snares and late strikes from angles nobody is watching.",
+        "Armour first. Heavy, guard-breaking swings and a magnet that drags prey into them.",
+        "Bends the space around the orb, drawing enemies in before it bursts.",
+    };
 }
 
 public static class Reactions

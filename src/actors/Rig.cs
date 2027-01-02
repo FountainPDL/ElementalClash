@@ -131,6 +131,10 @@ void fragment() { ALBEDO = rim; }";
     /// Menus hold the fighter in a display stance instead of the battle idle.
     public bool Posing;
 
+    float demo;
+    /// Menus play a looping clip (such as "victory") for a few seconds.
+    public void Demo(string clip, float seconds) { demo = seconds; attackT = 0; perfT = 0; cast = 0; anim.Play(clip, .12); current = clip; }
+
     public static Rig Build(string model, Color rim, float shade = 1f, bool particles = true)
     {
         if (!scenes.TryGetValue(model, out var scene)) scenes[model] = scene = GD.Load<PackedScene>($"res://art/characters/{model}.glb");
@@ -260,6 +264,7 @@ void fragment() { ALBEDO = rim; }";
         if (airborne) airTime += dt;
         else { if (airTime > .25f) land = .22f; airTime = 0; }
         Bank(dt, speed);
+        if (demo > 0) { demo -= dt; anim.Advance(dt); Overlay(dt); return; }
         // The disc stays on the floor while its owner jumps.
         if (blob != null && IsInsideTree()) blob.GlobalPosition = new Vector3(GlobalPosition.X, .04f, GlobalPosition.Z);
         if (dodging) { attackT = 0; perfT = 0; Loop("dodge", 1, dt, .05); }

@@ -48,6 +48,8 @@ public partial class FighterSelect : Control
     readonly Label[] badges = new Label[Fighters.All.Length];
     readonly Button[] slots = new Button[3];
     VBoxContainer info;
+    Emblem emblem;
+    TextureRect aura;
 
     static string Model(int i) => Fighters.All[i].Element.ToString().ToLowerInvariant();
     public static Texture2D Portrait(int i) => GD.Load<Texture2D>($"res://art/portraits/{Model(i)}.png");
@@ -108,7 +110,16 @@ public partial class FighterSelect : Control
             grid.AddChild(b);
         }
         middle.AddChild(grid);
-        middle.AddChild(Preview());
+        var show = Ui.Column(Preview());
+        show.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        show.AddThemeConstantOverride("separation", 4);
+        var demos = Ui.Row(
+            Demo("ATTACK", f => rig.Attack(f.Combo[0].Swing, .25f, .4f)),
+            Demo("SKILL", _ => rig.Perform("skill", .45f, 1.1f)),
+            Demo("ULTIMATE", _ => rig.Perform("burst", 1.1f, 2.2f)),
+            Demo("VICTORY", _ => rig.Demo("victory", 2.6f)));
+        show.AddChild(demos);
+        middle.AddChild(show);
 
         var panel = new PanelContainer { CustomMinimumSize = new Vector2(370, 0), SizeFlagsVertical = SizeFlags.ShrinkCenter };
         info = Ui.Column();
@@ -137,9 +148,27 @@ public partial class FighterSelect : Control
         Refresh();
     }
 
-    SubViewportContainer Preview()
+    Button Demo(string text, Action<FighterDef> play)
     {
-        var holder = new SubViewportContainer { Stretch = true, SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill };
+        var b = Ui.Quick(Ui.Button(text, () => play(Fighters.All[shown]), 118, 48));
+        b.AddThemeFontSizeOverride("font_size", 17);
+        return b;
+    }
+
+    Control Preview()
+    {
+        // A glow in the fighter's colour, with their emblem, behind the 3D view.
+        var frame = new Control { SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Ignore };
+        var fade = new Gradient { Offsets = new[] { 0f, 1f }, Colors = new[] { new Color(1, 1, 1, .5f), new Color(1, 1, 1, 0) } };
+        aura = Picture(new GradientTexture2D { Gradient = fade, Width = 128, Height = 128, Fill = GradientTexture2D.FillEnum.Radial, FillFrom = new Vector2(.5f, .5f), FillTo = new Vector2(.5f, 0) });
+        aura.StretchMode = TextureRect.StretchModeEnum.Scale;
+        frame.AddChild(aura);
+        emblem = new Emblem();
+        emblem.SetAnchorsPreset(LayoutPreset.FullRect);
+        frame.AddChild(emblem);
+        var holder = new SubViewportContainer { Stretch = true };
+        holder.SetAnchorsPreset(LayoutPreset.FullRect);
+        frame.AddChild(holder);
         var view = new SubViewport { TransparentBg = true, OwnWorld3D = true, Msaa3D = Save.Data.Quality > 1 ? Viewport.Msaa.Msaa2X : Viewport.Msaa.Disabled };
         holder.AddChild(view);
         view.AddChild(new DirectionalLight3D { RotationDegrees = new Vector3(-35, -40, 0), LightEnergy = 1.2f });
@@ -153,7 +182,7 @@ public partial class FighterSelect : Control
         view.AddChild(camera);
         // Drag across the fighter to turn them.
         holder.GuiInput += e => { if (e is InputEventScreenDrag d) yaw += d.Relative.X * .6f; };
-        return holder;
+        return frame;
     }
 
     void Pick(int fighter)
@@ -180,6 +209,10 @@ public partial class FighterSelect : Control
         yaw = 20;
         // Broad fighters need the camera a step further back.
         camera.Position = new Vector3(0, 1.55f, 4.4f + (f.Bulk - 1) * 1.6f);
+        aura.Modulate = f.Color;
+        emblem.Element = f.Element;
+        emblem.Colour = f.Color.Lightened(.2f);
+        emblem.QueueRedraw();
 
         foreach (var child in info.GetChildren()) child.QueueFree();
         Label Left(string text, int size, Color color, bool wrap = false)
@@ -191,12 +224,14 @@ public partial class FighterSelect : Control
         }
         Left(f.Name.ToUpperInvariant(), 46, f.Color.Lightened(.25f));
         Left($"{f.Element}  /  {f.Title}  /  Lv {Save.Level(fighter)}", 19, Ui.Paper);
+        Left(Fighters.Bios[fighter], 16, Colors.LightGray, true).CustomMinimumSize = new Vector2(340, 0);
         float damage = 0, reach = 0;
         foreach (var h in f.Combo) { damage += h.Damage / (h.Startup + h.Recover); reach += h.Reach; }
         Stat("Health", (f.Hp - 70) / 70, f.Color);
         Stat("Speed", (f.Speed - 4.5f) / 4.5f, f.Color);
         Stat("Power", damage / f.Combo.Length / 85, f.Color);
         Stat("Reach", (reach / f.Combo.Length - 1.6f) / 1.8f, f.Color);
+        Stat("Defence", (f.Hp * (1 + f.AwakenArmor) - 80) / 140, f.Color);
         void Move(string kind, string name)
         {
             var row = new HBoxContainer();
@@ -259,6 +294,16 @@ public partial class FighterSelect : Control
         rig.RotationDegrees = new Vector3(0, 180 + yaw, 0);
         rig.Animate((float)delta, 0, false, false, false);
     }
+}
+
+/// A large faint element emblem drawn in the corner of the character view.
+public partial class Emblem : Control
+{
+    public Element Element;
+    public Color Colour;
+
+    public override void _Ready() => MouseFilter = MouseFilterEnum.Ignore;
+    public override void _Draw() => Glyphs.Emblem(this, Element, new Vector2(46, 46), 34, Colour);
 }
 
 /// Stage picker: a wall of arena pictures with a large view of the chosen one.
