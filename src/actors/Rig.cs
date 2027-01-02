@@ -83,7 +83,7 @@ void fragment() { ALBEDO = rim; }";
         if (kind != "glow")
         {
             m.SetShaderParameter("rim", rim);
-            m.SetShaderParameter("emit", kind == "cloth" ? .2f : kind == "metal" ? .08f : 0f);
+            m.SetShaderParameter("emit", kind == "cloth" ? .34f : kind == "metal" ? .12f : .06f);
             m.SetShaderParameter("rim_power", kind == "body" ? .75f : .25f);
             m.SetShaderParameter("gloss", kind == "metal" ? .2f : 0f);
             // Coloured edge light around black bodies keeps silhouettes readable on any arena.

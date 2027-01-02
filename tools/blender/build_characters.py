@@ -34,7 +34,9 @@ for side, s in (("R", 1), ("L", -1)):
 
 def lift(z):
     """Stretches everything below the waist; applied to meshes and bones alike."""
-    return z * 1.13 if z < .95 else z + .95 * .13
+    return z * 1.2 if z < .95 else z + .95 * .2
+
+HEAD = .7      # head and hair are authored large, then scaled about the neck
 
 class Mesh:
     def __init__(self, bulk=1.0):
@@ -48,7 +50,7 @@ class Mesh:
             p = Vector(p)
             self.v.append(p)
             self.c.append(color(p) if callable(color) else color)
-            self.w.append(weight(p) if callable(weight) else {weight: 1.0})
+            self.w.append(weight(p) if callable(weight) else dict(weight) if isinstance(weight, dict) else {weight: 1.0})
             self.wob.append(wobble(p) if callable(wobble) else wobble)
         for f in faces:
             self.f.append([base + i for i in f])
@@ -161,7 +163,7 @@ class Mesh:
         neck = V(0, 0, 1.47)
         for i, p in enumerate(self.v):
             head = self.w[i].get("head", 0)
-            if head > 0: p = p.lerp(neck + (p - neck) * .84, head)
+            if head > 0: p = p.lerp(neck + (p - neck) * HEAD, head)
             self.v[i] = V(p.x, p.y, lift(p.z))
 
     def shard(self, base, tip, width, mat, c0, c1, weight, flat=.45, sides=4, wobble=0.0, belly=.3):
@@ -224,6 +226,12 @@ class Mesh:
         me.from_pydata(self.v, [], self.f)
         for i, mname in enumerate(("body", "cloth", "glow", "metal")):
             me.materials.append(material(mname))
+        me.update()
+        shade = []
+        for i, vert in enumerate(me.vertices):
+            up = max(-1.0, min(1.0, vert.normal.z))
+            height = max(0.0, min(1.0, vert.co.z / 1.4))
+            shade.append((.86 + .16 * up) * (.8 + .2 * height))
         col = me.color_attributes.new("Col", "FLOAT_COLOR", "CORNER")
         uv = me.uv_layers.new(name="UVMap")
         for pi, poly in enumerate(me.polygons):
@@ -232,7 +240,8 @@ class Mesh:
             for li in poly.loop_indices:
                 vi = me.loops[li].vertex_index
                 c = self.c[vi]
-                col.data[li].color = (srgb(c[0]), srgb(c[1]), srgb(c[2]), 1)
+                k = 1.0 if self.m[pi] == GLOW else shade[vi]
+                col.data[li].color = (srgb(min(1, c[0] * k)), srgb(min(1, c[1] * k)), srgb(min(1, c[2] * k)), 1)
                 uv.data[li].uv = (self.wob[vi], 0)
         # Smooth everywhere, keeping only real creases (blades, plates, hems) crisp.
         me.use_auto_smooth = True
@@ -277,145 +286,279 @@ def side_weight(side):
 
 
 # -- shared body --------------------------------------------------------------
+GOLD = rgb("e6c26a")
+
+def palette(S):
+    coat_ = rgb(S["coat"])
+    return dict(
+        skin=rgb(S.get("skin", "8e7896")), suit=mix(rgb(S.get("suit", "1a1622")), (.72, .66, .86), .1), coat=coat_, hem=rgb(S["hem"]),
+        accent=rgb(S["color"]), accent2=rgb(S["accent2"]), trim=rgb(S.get("edge", "e6c26a")),
+        plate=rgb(S.get("plate", "2c2636")), leather=rgb("231d2c"))
+
+def rings(m, sections, mat, color, seg=20, a0=0.0, a1=math.tau):
+    """A skin through horizontal ellipses: (z, half width, half depth, forward offset, weights).
+    a is measured from straight ahead, so a0/a1 can leave the front open."""
+    closed = a1 - a0 >= math.tau - .001
+    n = seg if closed else seg + 1
+    verts, faces, ws = [], [], []
+    for z, rx, ry, y, w in sections:
+        for i in range(n):
+            a = a0 + (a1 - a0) * i / seg
+            verts.append(V(-math.sin(a) * rx, math.cos(a) * ry + y, z))
+            ws.append(w)
+    for j in range(len(sections) - 1):
+        for i in range(seg):
+            p, q = j * n + i, j * n + ((i + 1) % n if closed else i + 1)
+            faces.append([p, q, q + n, p + n])
+    if closed:
+        faces.append([i for i in range(n)][::-1])
+        faces.append([(len(sections) - 1) * n + i for i in range(n)])
+    base = len(m.v)
+    m.add(verts, faces, mat, color, "root")
+    for i, w in enumerate(ws):
+        m.w[base + i] = {w: 1.0} if isinstance(w, str) else w
+
+def plate(m, pts, depth, mat, color, weight, edge=None, inset=.72):
+    """A bevelled armour plate over a convex outline, raised away from the body."""
+    pts = [Vector(p) for p in pts]
+    c = sum(pts, Vector()) / len(pts)
+    n = (pts[1] - pts[0]).cross(pts[2] - pts[0]).normalized()
+    out = V(c.x, c.y, 0)
+    if n.dot(out) < 0:
+        pts.reverse(); n = -n
+    k = len(pts)
+    top = [c + (p - c) * inset + n * depth for p in pts]
+    m.add(pts + top, [[i, (i + 1) % k, k + (i + 1) % k, k + i] for i in range(k)], mat, edge or color, weight)
+    m.add(top, [list(range(k))], mat, color, weight)
+
+def both(fn):
+    for side, s in (("R", 1), ("L", -1)): fn(side, s)
+
+HEAD_RINGS = [(1.472, .022, .022, .118), (1.5, .078, .088, .078), (1.54, .128, .14, .038), (1.59, .168, .176, .012),
+              (1.66, .19, .194, 0), (1.74, .188, .196, -.006), (1.81, .156, .168, -.008), (1.852, .092, .104, -.008), (1.872, .02, .022, -.008)]
+
+def face_y(x, z):
+    """Forward position of the face surface at (x, z), so features sit on the skin."""
+    for a, b in zip(HEAD_RINGS, HEAD_RINGS[1:]):
+        if a[0] <= z <= b[0]:
+            k = (z - a[0]) / (b[0] - a[0])
+            rx, ry, y = (a[i] + (b[i] - a[i]) * k for i in (1, 2, 3))
+            return y + ry * math.sqrt(max(0, 1 - (x / rx) ** 2))
+    return .19
+
+def head(m, S, P):
+    skin = P["skin"]
+    rings(m, [(z, rx, ry, y, "head") for z, rx, ry, y in HEAD_RINGS], BODY, skin, seg=24)
+    rings(m, [(1.40, .07, .066, -.012, "chest"), (1.47, .058, .056, -.006, {"chest": .5, "head": .5}), (1.56, .06, .06, 0, "head")], BODY, mix(skin, BLACK, .25), seg=12)
+    if S.get("faceless"):
+        # A blank mask with two lit slits.
+        lit = mix(rgb(S["color"]), (1, 1, 1), .35)
+        for s in (-1, 1):
+            m.add([(x, face_y(x, z) + .006, z) for x, z in ((s * .03, 1.642), (s * .07, 1.668), (s * .138, 1.682), (s * .1, 1.648), (s * .055, 1.634))], [[0, 1, 2, 3, 4]], GLOW, lit, "head")
+        return
+    def patch(points, mat, color, lift_=.004):
+        m.add([(x, face_y(x, z) + lift_, z) for x, z in points], [list(range(len(points)))], mat, color, "head")
+    eye = rgb(S.get("eyes", S["color"]))
+    for s in (-1, 1):
+        patch([(s * .03, 1.638), (s * .058, 1.666), (s * .1, 1.674), (s * .132, 1.66), (s * .108, 1.632), (s * .064, 1.624)], GLOW, (.95, .95, 1), .005)
+        patch([(s * .058, 1.628), (s * .06, 1.662), (s * .082, 1.671), (s * .102, 1.66), (s * .1, 1.633), (s * .08, 1.625)], GLOW, mix(eye, (1, 1, 1), .15), .008)
+        patch([(s * .072, 1.64), (s * .074, 1.658), (s * .09, 1.658), (s * .088, 1.64)], CLOTH, BLACK, .01)
+        patch([(s * .026, 1.64), (s * .055, 1.674), (s * .104, 1.686), (s * .142, 1.664), (s * .104, 1.673), (s * .058, 1.663)], CLOTH, BLACK, .012)
+        patch([(s * .03, 1.694), (s * .075, 1.72), (s * .138, 1.706), (s * .136, 1.694), (s * .075, 1.703), (s * .034, 1.682)], CLOTH, mix(rgb(S["color"]), BLACK, .45), .008)
+        m.ball((s * .188, -.005, 1.635), .036, BODY, skin, "head", seg=8, scale=(.5, .8, 1.15))
+    nose = face_y(0, 1.6)
+    m.add([(0, nose + .002, 1.652), (-.018, nose - .004, 1.594), (0, nose + .024, 1.59), (.018, nose - .004, 1.594)], [[0, 1, 2], [0, 2, 3], [2, 1, 3]], BODY, mix(skin, (1, 1, 1), .06), "head")
+    patch([(-.034, 1.553), (0, 1.558), (.034, 1.553), (0, 1.545)], CLOTH, mix(skin, BLACK, .6), .004)
+
 def hand(m, S, side, s, skin):
-    """Fist with knuckles and thumb."""
-    b = S.get("bulk", 1.0)
+    """Gloved fist with knuckles and thumb."""
+    b = S.get("bulk", 1.0) * 1.12
     w = V(*BONES["fore." + side][1])
-    palm = w + V(s * .01, .012, -.045)
+    palm = w + V(s * .01, .012, -.048)
     bone = "fore." + side
-    m.ball(palm, .047 * b, BODY, skin, bone, seg=10, scale=(.85, 1.05, 1.1))
+    m.ball(palm, .047 * b, CLOTH, skin, bone, seg=10, scale=(.85, 1.05, 1.1))
     for i in range(4):
         a = palm + V(0, .028 * b, (.03 - i * .022) * b)
-        m.tube(a, a + V(-s * .012, .028 * b, -.008), .012 * b, .01 * b, BODY, skin, bone, seg=6)
-        m.tube(a + V(-s * .012, .028 * b, -.008), a + V(-s * .04 * b, .006, -.012), .01 * b, .009 * b, BODY, skin, bone, seg=6)
-    m.tube(palm + V(-s * .02, .01, .03), palm + V(-s * .045 * b, .045, -.005), .014 * b, .01 * b, BODY, skin, bone, seg=6)
+        m.tube(a, a + V(-s * .012, .028 * b, -.008), .012 * b, .01 * b, CLOTH, skin, bone, seg=6)
+        m.tube(a + V(-s * .012, .028 * b, -.008), a + V(-s * .04 * b, .006, -.012), .01 * b, .009 * b, CLOTH, skin, bone, seg=6)
+    m.tube(palm + V(-s * .02, .01, .03), palm + V(-s * .045 * b, .045, -.005), .014 * b, .01 * b, CLOTH, skin, bone, seg=6)
 
 def body(m, S):
     b = S.get("bulk", 1.0)
-    skin = rgb(S.get("skin", "0c0a12"))
-    accent, trim, coat = rgb(S["color"]), rgb(S["trim"]), rgb(S["coat"])
-    m.loft([(0, 0, .93), (0, 0, 1.0), (0, 0, 1.1), (0, 0, 1.22), (0, 0, 1.33), (0, 0, 1.4), (0, 0, 1.45), (0, 0, 1.52)],
-           [.078 * b, .083 * b, .06 * b, .1 * b, .128 * b, .1 * b, .036, .034], BODY, skin,
-           ["hips", "hips", {"hips": .5, "chest": .5}, "chest", "chest", "chest", {"chest": .5, "head": .5}, "head"], seg=16)
-    m.ball((0, 0, 1.66), .2, BODY, skin, "head", seg=24)
-    for s in (-1, 1):
-        # Narrow glowing eyes, angled like the concept art.
-        eye = rgb(S.get("eyes", S["color"]))
-        bright = mix(eye, (1, 1, 1), .55)
-        m.add([(s * .028, .199, 1.652), (s * .06, .197, 1.692), (s * .11, .175, 1.708), (s * .145, .149, 1.694), (s * .115, .171, 1.652), (s * .065, .192, 1.638)],
-              [list(range(6)) if s < 0 else list(range(5, -1, -1))], GLOW, bright, "head")
-    for side, s in (("R", 1), ("L", -1)):
+    P = palette(S)
+    fem = S.get("female", False)
+    suit, coat_, hem, trim, plate_c, leather = P["suit"], P["coat"], P["hem"], P["trim"], P["plate"], P["leather"]
+    sw = .93 if fem else 1.0
+    head(m, S, P)
+    # Torso: broad shoulders tapering to a narrow waist.
+    waist = .084 if fem else .094
+    hipw = .128 if fem else .112
+    torso = [(.90, .085, .072, 0, "hips"), (.97, hipw, .088, 0, "hips"), (1.06, waist, .07, 0, "hips"),
+             (1.12, waist * 1.02, .072, 0, {"hips": .5, "chest": .5}), (1.21, .128 * sw, .094, .004, "chest"),
+             (1.30, .168 * sw, .112, .008, "chest"), (1.37, .185 * sw, .1, 0, "chest"), (1.42, .14 * sw, .078, -.004, "chest"), (1.455, .062, .056, -.006, "chest")]
+    rings(m, [(z, rx * b, ry * b, y, w) for z, rx, ry, y, w in torso], BODY, suit)
+    if fem:
+        both(lambda side, s: m.ball((s * .062, .072 * b, 1.27), .056, BODY, suit, "chest", seg=12, scale=(1, .9, .95)))
+
+    # Jacket in the element colour, open down the front.
+    jacket = [(1.08, waist * 1.16, .086, 0, "hips"), (1.2, .14 * sw, .106, .004, "chest"), (1.3, .182 * sw, .126, .006, "chest"),
+              (1.375, .199 * sw, .114, -.002, "chest"), (1.428, .155 * sw, .09, -.006, "chest"), (1.465, .078, .07, -.01, "chest")]
+    rings(m, [(z, rx * b, ry * b, y, w) for z, rx, ry, y, w in jacket], CLOTH, coat_, seg=18, a0=.62, a1=math.tau - .62)
+    def lapel(side, s):
+        line = []
+        for z, rx, ry, y, w in jacket[:5]:
+            line.append((s * math.sin(.62) * rx * b, math.cos(.62) * ry * b + y + .012, z))
+        m.ribbon(line, [.012, .022, .038, .036, .02], CLOTH, hem, hem, "chest", side=(1, 0, 0))
+        m.ribbon([(x - s * .02, y + .008, z) for x, y, z in line], .006, METAL, trim, trim, "chest")
+        # Stand-up collar flaring behind the jaw.
+        tall = S.get("collar", 1.0)
+        plate(m, [(s * .05 * b, -.085, 1.42), (s * .17 * b, -.05, 1.41), (s * (.2 * b), -.085, 1.42 + .17 * tall), (s * .07, -.115, 1.47 + .05 * tall)], .016, CLOTH, coat_, "chest", edge=trim, inset=.8)
+        # Cross straps and a collar clasp.
+        m.ribbon([(s * .12 * b, .1 * b, 1.38), (s * .04, .128 * b, 1.27), (-s * .05 * b, .095 * b, 1.15)], .013, CLOTH, leather, leather, "chest")
+        m.ball((s * .075 * b, .112 * b, 1.375), .018, METAL, trim, "chest", seg=8)
+    both(lapel)
+    # Breastplate and abdomen plates.
+    armour = S.get("armour", .6)
+    def chest(side, s):
+        plate(m, [(s * .012, .118 * b, 1.35), (s * .11 * b, .104 * b, 1.355), (s * .13 * b, .1 * b, 1.28), (s * .05, .124 * b, 1.23), (s * .012, .126 * b, 1.25)], .014 + .014 * armour, METAL, plate_c, "chest", edge=mix(plate_c, trim, .55))
+    both(chest)
+    plate(m, [(0, .136 * b, 1.33), (-.028, .134 * b, 1.29), (0, .136 * b, 1.245), (.028, .134 * b, 1.29)], .02, GLOW, mix(P["accent"], (1, 1, 1), .35), "chest", edge=trim, inset=.55)
+    for k, z in enumerate((1.19, 1.135)):
+        w = (.062 - k * .01) * b
+        plate(m, [(-w, .086 * b, z + .022), (w, .086 * b, z + .022), (w * .8, .086 * b, z - .016), (0, .093 * b, z - .028), (-w * .8, .086 * b, z - .016)], .01, METAL if armour > .4 else CLOTH, plate_c, {"hips": .5, "chest": .5}, edge=mix(plate_c, (0, 0, 0), .4))
+    # Belt, buckle, pouch and hanging hip plates.
+    rings(m, [(z, (waist + .022) * b, .094 * b, 0, "hips") for z in (1.03, 1.085)], CLOTH, leather, seg=20)
+    rings(m, [(z, (waist + .03) * b, .102 * b, 0, "hips") for z in (1.05, 1.064)], METAL, trim, seg=20)
+    plate(m, [(-.045, .1 * b, 1.09), (.045, .1 * b, 1.09), (.032, .104 * b, 1.035), (0, .106 * b, 1.012), (-.032, .104 * b, 1.035)], .022, METAL, trim, "hips", edge=mix(trim, (0, 0, 0), .35), inset=.6)
+    m.ball((0, .128 * b, 1.058), .017, GLOW, P["accent"], "hips", seg=8)
+    m.ball((-.1 * b, .078 * b, 1.01), .038, CLOTH, leather, "hips", seg=8, scale=(1, .7, 1.15))
+    def tasset(side, s):
+        plate(m, [(s * .07 * b, .095 * b, 1.035), (s * .15 * b, .055 * b, 1.035), (s * .18 * b, .06 * b, .86), (s * .12 * b, .11 * b, .81)], .018, METAL if armour > .4 else CLOTH, coat_, side_weight(side), edge=trim, inset=.8)
+    both(tasset)
+    plate(m, [(-.052, .098 * b, 1.02), (.052, .098 * b, 1.02), (.036, .12 * b, .8), (0, .125 * b, .74), (-.036, .12 * b, .8)], .008, CLOTH, coat_, "hips", edge=trim, inset=.82)
+
+    def limbs(side, s):
         a0, a1 = V(*BONES["arm." + side][0]), V(*BONES["fore." + side][0])
         a2 = V(*BONES["fore." + side][1])
         arm, fore = "arm." + side, "fore." + side
         elbow = {arm: .5, fore: .5}
-        m.loft([a0 + V(-s * .03, 0, .015), a0, a0.lerp(a1, .5), a0.lerp(a1, .88), a1, a1.lerp(a2, .15), a1.lerp(a2, .55), a2],
-               [.04 * b, .052 * b, .043 * b, .036 * b, .036 * b, .04 * b, .034 * b, .026 * b], BODY, skin,
+        # Arm and sleeve.
+        m.loft([a0 + V(-s * .03, 0, .015), a0, a0.lerp(a1, .45), a0.lerp(a1, .9), a1, a1.lerp(a2, .18), a1.lerp(a2, .6), a2],
+               [.05 * b, .066 * b * sw, .052 * b, .042 * b, .042 * b, .05 * b, .04 * b, .03 * b], BODY, suit,
                [{"chest": .5, arm: .5}, arm, arm, arm, elbow, fore, fore, fore])
-        hand(m, S, side, s, skin)
+        m.loft([a0 + V(-s * .035, 0, .02), a0 + V(s * .004, 0, -.005), a0.lerp(a1, .45), a0.lerp(a1, .82)],
+               [.062 * b, .079 * b * sw, .063 * b, .056 * b], CLOTH, coat_, [{"chest": .5, arm: .5}, arm, arm, arm], cap=False)
+        m.ring(a0.lerp(a1, .82), .056 * b, .009, METAL, trim, arm, tilt=(0, s * -.31, 0), seg=14)
+        # Bracer flaring over the wrist, with an elbow point.
+        m.loft([a1.lerp(a2, .22), a1.lerp(a2, .5), a1.lerp(a2, .92)], [.052 * b, .056 * b, .047 * b], METAL, plate_c, [fore, fore, fore], cap=False)
+        m.ring(a1.lerp(a2, .24), .055 * b, .009, METAL, trim, fore, tilt=(0, s * -.18, 0), seg=14)
+        m.ring(a1.lerp(a2, .9), .05 * b, .011, METAL, trim, fore, tilt=(0, s * -.18, 0), seg=14)
+        o = V(s * .052 * b, 0, 0)
+        plate(m, [a1.lerp(a2, .06) + o * 1.5 + V(0, -.02, 0), a1.lerp(a2, .45) + o + V(0, .04, 0), a1.lerp(a2, .85) + o * .8, a1.lerp(a2, .45) + o + V(0, -.05, 0)], .018, METAL, coat_, fore, edge=trim, inset=.65)
+        m.ball(a1.lerp(a2, .55) + o * 1.25, .014, GLOW, P["accent"], fore, seg=6)
+        hand(m, S, side, s, leather)
+        plate(m, [a2 + V(s * .05, -.02, -.01), a2 + V(s * .052, .035, -.02), a2 + V(s * .045, .04, -.07), a2 + V(s * .045, -.02, -.065)], .012, METAL, plate_c, fore, edge=trim)
+        # Leg: trousers, thigh plate, knee guard and tall boot.
         t0, t1 = V(*BONES["thigh." + side][0]), V(*BONES["shin." + side][0])
         t2 = V(*BONES["shin." + side][1])
         thigh, shin = "thigh." + side, "shin." + side
-        m.loft([t0 + V(0, 0, .03), t0, t0.lerp(t1, .4), t0.lerp(t1, .88), t1, t1.lerp(t2, .14), t1.lerp(t2, .4), t2],
-               [.055 * b, .07 * b, .058 * b, .042 * b, .043 * b, .047 * b, .045 * b, .03 * b], BODY, skin,
+        m.loft([t0 + V(0, 0, .03), t0, t0.lerp(t1, .35), t0.lerp(t1, .86), t1, t1.lerp(t2, .18), t1.lerp(t2, .42), t2],
+               [.078 * b, .096 * b, .084 * b, .058 * b, .056 * b, .07 * b, .064 * b, .038 * b], BODY, suit,
                ["hips", {"hips": .35, thigh: .65}, thigh, thigh, {thigh: .5, shin: .5}, shin, shin, shin])
-        # Thigh strap, knee guard, boot laces and heel.
-        m.ring(t0.lerp(t1, .45), .066 * b, .011, CLOTH, rgb("2a2233"), "thigh." + side, seg=14)
-        m.shard(t1 + V(0, .05 * b, -.1), t1 + V(0, .075 * b, .1), .045 * b, METAL, trim, accent, "shin." + side, flat=.4, belly=.55)
-        for k in range(3):
-            q = t1.lerp(t2, .55 + k * .13)
-            m.ring(q, (.058 - k * .004) * b, .006, GLOW if k == 0 else CLOTH, accent if k == 0 else rgb("2a2233"), "shin." + side, seg=12)
-        m.shard(t2 + V(0, -.04, -.03), t2 + V(0, -.11, -.075), .035 * b, CLOTH, rgb("17131f"), accent, "shin." + side, flat=.8)
-        gold = rgb("e2bd62")
-        m.ring(t1.lerp(t2, .45), .068 * b, .006, METAL, gold, "shin." + side, seg=16)
-        m.ring(a1.lerp(a2, .74), .07 * b, .006, METAL, gold, "fore." + side, tilt=(0, s * -.18, 0), seg=16)
-        # Boots with a trim cuff.
-        boot = rgb("17131f")
-        m.tube(t1.lerp(t2, .45), t2, .062 * b, .05 * b, CLOTH, boot, "shin." + side)
-        m.tube(t2 + V(0, -.02, -.04), t2 + V(0, .13, -.045), .05 * b, .032 * b, CLOTH, boot, "shin." + side)
-        m.ring(t1.lerp(t2, .45), .064 * b, .013, CLOTH, accent, "shin." + side, seg=10)
-        # Sleeves flare toward the wrist.
-        m.tube(a0 + V(0, 0, .02), a1, .066 * b, .052 * b, CLOTH, coat, "arm." + side, caps=False)
-        m.tube(a1, a1.lerp(a2, .72), .052 * b, .078 * b, CLOTH, coat, "fore." + side, caps=False)
-        m.ring(a1.lerp(a2, .72), .083 * b, .012, CLOTH, accent, "fore." + side, tilt=(0, s * -.18, 0), seg=10)
+        m.ring(t0.lerp(t1, .52), .069 * b, .01, CLOTH, leather, thigh, seg=14)
+        m.ring(t0.lerp(t1, .62), .063 * b, .008, CLOTH, leather, thigh, seg=14)
+        plate(m, [t0.lerp(t1, .2) + V(s * .07 * b, .045, 0), t0.lerp(t1, .22) + V(s * .09 * b, -.01, 0), t0.lerp(t1, .75) + V(s * .062 * b, .005, 0), t0.lerp(t1, .66) + V(s * .05 * b, .045, 0)], .012, METAL, plate_c, thigh, edge=trim)
+        k = t1 + V(0, .055 * b, 0)
+        plate(m, [k + V(0, .004, .115), k + V(.052 * b, -.004, .035), k + V(.036 * b, .004, -.055), k + V(-.036 * b, .004, -.055), k + V(-.052 * b, -.004, .035)], .03, METAL, coat_ if armour > .4 else plate_c, shin, edge=trim, inset=.55)
+        m.loft([t1.lerp(t2, .2), t1.lerp(t2, .46), t1.lerp(t2, .8), t2 + V(0, 0, -.02)], [.071 * b, .068 * b, .049 * b, .047 * b], CLOTH, leather, [shin] * 4, cap=False)
+        m.ring(t1.lerp(t2, .2), .074 * b, .012, METAL, trim, shin, seg=16)
+        plate(m, [t1.lerp(t2, .22) + V(0, .074 * b, .04), t1.lerp(t2, .42) + V(.04 * b, .062 * b, 0), t1.lerp(t2, .88) + V(.016, .05 * b, 0), t1.lerp(t2, .88) + V(-.016, .05 * b, 0), t1.lerp(t2, .42) + V(-.04 * b, .062 * b, 0)], .016, METAL, plate_c, shin, edge=mix(plate_c, trim, .6))
+        m.ring(t2 + V(0, 0, .025), .052 * b, .009, CLOTH, coat_, shin, seg=12)
+        x = t2.x
+        rings_foot = [(-.062, .036, .052, .02), (.0, .05, .06, .018), (.075, .05, .044, .0), (.145, .03, .024, -.014)]
+        verts, faces, seg = [], [], 12
+        for y, rx, rz, dz in rings_foot:
+            for i in range(seg):
+                a = math.tau * i / seg
+                z = t2.z - .03 + dz + math.sin(a) * rz
+                verts.append(V(x + math.cos(a) * rx * b, y, max(t2.z - .078, z)))
+        for j in range(len(rings_foot) - 1):
+            for i in range(seg):
+                p, q = j * seg + i, j * seg + (i + 1) % seg
+                faces.append([q, p, p + seg, q + seg])
+        faces += [[i for i in range(seg)], [(len(rings_foot) - 1) * seg + i for i in range(seg)][::-1]]
+        m.add(verts, faces, CLOTH, leather, shin)
+        m.ribbon([(x, .02, t2.z + .036), (x, .09, t2.z + .004), (x, .148, t2.z - .036)], [.03, .028, .012], METAL, trim, trim, shin)
+    both(limbs)
 
 def coat(m, S, length=1.0, ragged=0.0, open_front=True):
+    """The long split coat: pointed tails, a contrasting lining and edged hems."""
     b = S.get("bulk", 1.0)
-    c0, c1, trim = rgb(S["coat"]), rgb(S["hem"]), rgb(S["color"])
+    P = palette(S)
+    c0, c1, trim = P["coat"], P["hem"], P["trim"]
     rnd = random.Random(S["name"])
-    # Fitted vest.
-    m.tube((0, 0, 1.08), (0, 0, 1.36), .095 * b, .148 * b, CLOTH, c0, "chest", seg=16, caps=False)
-    for s in (-1, 1):
-        m.ribbon([(s * .02, .175 * b, 1.1), (s * .09 * b, .17 * b, 1.3), (s * .16 * b, .08, 1.43)], [.012, .02, .03], CLOTH, trim, trim, "chest")
-        # Stand-up collar.
-        m.shard((s * .09, -.06, 1.38), (s * .2 * b, -.12, 1.6), .08, CLOTH, c0, c1, "chest", flat=.25, sides=4, belly=.4)
-    m.ring((0, 0, 1.06), .115 * b, .028, CLOTH, rgb("1b1622"), "hips", seg=14)
-    m.shard((0, .125 * b, 1.11), (0, .15 * b, .97), .045, GLOW, mix(trim, (1, 1, 1), .4), trim, "hips", flat=.3, belly=.35)
-    # Element crest on the back, shoulder straps and a knotted sash with hanging tails.
-    m.ring((0, -.155 * b, 1.27), .055, .011, GLOW, trim, "chest", tilt=(math.pi / 2, 0, 0), seg=18)
-    for i in range(6):
-        a = i * math.tau / 6
-        m.shard((math.cos(a) * .06, -.158 * b, 1.27 + math.sin(a) * .06), (math.cos(a) * .115, -.15 * b, 1.27 + math.sin(a) * .115), .014, GLOW, mix(trim, (1, 1, 1), .5), trim, "chest", flat=.3)
-    for s in (-1, 1):
-        m.ribbon([(s * .15 * b, .09, 1.42), (s * .03, .19 * b, 1.2), (-s * .11 * b, .12, 1.07)], .016, CLOTH, rgb("2a2233"), rgb("2a2233"), "chest")
-        m.ball((s * .085 * b, .125 * b, 1.06), .024, METAL, rgb("d8c46a"), "hips", seg=8)
-    m.ribbon([(.1 * b, .13 * b, 1.05), (.14 * b, .19 * b, .86), (.15 * b, .2 * b, .66)], [.032, .04, .008], CLOTH, trim, c1, side_weight("R"), wobble=.5)
-    m.ribbon([(.06 * b, .135 * b, 1.05), (.07 * b, .2 * b, .9), (.05 * b, .21 * b, .76)], [.026, .032, .006], CLOTH, trim, c1, side_weight("R"), wobble=.5)
-    low = 1.04 - .84 * length
+    low = 1.02 - .82 * length
 
-    def panel(angle0, angle1, weight, flare, drop, cols=14, rows=8):
-        verts, faces, cols_c = [], [], []
+    def panel(a_from, a_to, weight, flare, bottom, point, cols=10, rows=9):
+        """a is measured from straight ahead (0) round to the back (pi)."""
+        verts = []
+        jag = [rnd.random() for _ in range(cols + 1)]
         for j in range(rows + 1):
             k = j / rows
             for i in range(cols + 1):
-                a = angle0 + (angle1 - angle0) * i / cols
-                pleat = 1 + .1 * k * math.cos(i * math.pi / 2)       # soft folds that deepen toward the hem
-                r = (.11 + flare * k ** 1.3) * b * pleat
-                z = 1.05 - (1.05 - drop) * k
-                z += k ** 3 * (.06 * (1 + ragged) * (1 - math.cos(i * math.pi / 2.5)) - rnd.random() * .07 * ragged)
-                verts.append((math.sin(a) * r, math.cos(a) * r * .85, z))
-        for j in range(rows):
-            for i in range(cols):
-                p = j * (cols + 1) + i
-                faces.append([p, p + 1, p + cols + 2, p + cols + 1])
+                u = i / cols
+                a = a_from + (a_to - a_from) * u
+                a = (a_from + a_to) / 2 + (a - (a_from + a_to) / 2) * (1 - .18 * k ** 2)      # tails separate toward the hem
+                fold = 1 + .09 * k * math.cos(u * math.pi * 5)
+                rx = (.118 + flare * k ** 1.25) * b * fold
+                z = 1.05 - (1.05 - bottom) * k
+                edge_rise = abs(u - point) / max(point, 1 - point)
+                z += k ** 4 * (edge_rise ** 1.2 * .24 + ragged * jag[i] * .09)
+                verts.append((-math.sin(a) * rx, math.cos(a) * rx * .84, z))
+        faces = [[j * (cols + 1) + i, j * (cols + 1) + i + 1, (j + 1) * (cols + 1) + i + 1, (j + 1) * (cols + 1) + i] for j in range(rows) for i in range(cols)]
         base = len(m.v)
         m.add(verts, faces, CLOTH, c0, weight)
         for j in range(rows + 1):
             k = j / rows
             for i in range(cols + 1):
                 vi = base + j * (cols + 1) + i
-                m.c[vi] = mix(c0, c1, k ** 1.6)
-                m.wob[vi] = .35 * k
-        # Darker lining just inside, so the coat has depth from every angle.
-        inner = [(x * .9, y * .9, z + .015) for x, y, z in verts]
-        m.add(inner, [f[::-1] for f in faces], CLOTH, mix(c0, (0, 0, 0), .55), weight)
-        # Embroidered stripes down both edges and above the hem.
-        for edge in (0, cols):
-            line = [Vector(verts[j * (cols + 1) + edge]) * 1.0 for j in range(rows + 1)]
-            for j in range(rows):
-                out = V(line[j].x, line[j].y, 0).normalized() * .006
-                nxt = Vector(verts[j * (cols + 1) + (edge + (1 if edge == 0 else -1))]) - Vector(verts[j * (cols + 1) + edge])
-                step = nxt.normalized() * .02
-                m.add([line[j] + out, line[j] + out + step, line[j + 1] + out + step, line[j + 1] + out], [[0, 1, 2, 3]], GLOW, mix(trim, c1, j / rows), weight, .35 * j / rows)
-        band = [Vector(verts[(rows - 2) * (cols + 1) + i]) * 1.008 for i in range(cols + 1)]
+                m.c[vi] = mix(c0, c1, k ** 1.7)
+                m.wob[vi] = .35 * k * k
+        inner = [(x * .93, y * .93, z + .012) for x, y, z in verts]
+        start = len(m.v)
+        m.add(inner, [f[::-1] for f in faces], CLOTH, mix(c1, BLACK, .45), weight)
+        for i in range(len(inner)): m.wob[start + i] = m.wob[base + i]
+        def trim_line(points, width, mat, color, toward):
+            for n in range(len(points) - 1):
+                p, q = Vector(points[n][0]), Vector(points[n + 1][0])
+                o1, o2 = V(p.x, p.y, 0).normalized() * .005, V(q.x, q.y, 0).normalized() * .005
+                d1 = (Vector(verts[points[n][1] + toward]) - p).normalized() * width
+                d2 = (Vector(verts[points[n + 1][1] + toward]) - q).normalized() * width
+                m.add([p + o1, p + o1 + d1, q + o2 + d2, q + o2], [[0, 1, 2, 3]], mat, color, weight, .3 * points[n][2])
+        left = [(verts[j * (cols + 1)], j * (cols + 1), j / rows) for j in range(rows + 1)]
+        right = [(verts[j * (cols + 1) + cols], j * (cols + 1) + cols, j / rows) for j in range(rows + 1)]
+        foot = [(verts[rows * (cols + 1) + i], rows * (cols + 1) + i, 1.0) for i in range(cols + 1)]
+        trim_line(left, .022, METAL, trim, 1)
+        trim_line(right, .022, METAL, trim, -1)
+        trim_line(foot, .04, METAL, trim, -(cols + 1))
+        # An element-lit stripe just inside the hem.
+        stripe = [Vector(verts[(rows - 2) * (cols + 1) + i]) * 1.01 for i in range(cols + 1)]
         for i in range(cols):
-            m.add([band[i], band[i + 1], band[i + 1] + V(0, 0, .014), band[i] + V(0, 0, .014)], [[0, 1, 2, 3]], GLOW, trim, weight, .25)
-        # Glowing hem line.
-        hem = [Vector(verts[rows * (cols + 1) + i]) for i in range(cols + 1)]
-        for i in range(cols):
-            m.add([hem[i], hem[i + 1], hem[i + 1] + V(0, 0, .035), hem[i] + V(0, 0, .035)], [[0, 1, 2, 3]], GLOW, trim, weight, .35)
+            m.add([stripe[i], stripe[i + 1], stripe[i + 1] + V(0, 0, .016), stripe[i] + V(0, 0, .016)], [[0, 1, 2, 3]], GLOW, P["accent"], weight, .2)
 
     pi = math.pi
-    panel(pi - 1.0, pi + 1.0, tail_weight, .24, low)                     # back
-    panel(.95, pi - 1.0, side_weight("R"), .2, low + .12, cols=10)       # right
-    panel(pi + 1.0, math.tau - .95, side_weight("L"), .2, low + .12, cols=10)  # left
+    flare = S.get("flare", .31)
+    panel(pi - .78, pi + .02, tail_weight, flare, low, .6)                 # back, right of the split
+    panel(pi - .02, pi + .78, tail_weight, flare, low, .4)                 # back, left of the split
+    panel(.72, pi - .74, side_weight("L"), flare * .88, low + .13, .65)    # a < pi lies on -x
+    panel(pi + .74, math.tau - .72, side_weight("R"), flare * .88, low + .13, .35)
     if not open_front:
-        panel(-.95, .95, "hips", .1, low + .3, cols=8)
+        panel(-.7, .7, "hips", .1, low + .3, .5, cols=8)
 
 def cape(m, S, length, spread):
     """A long pleated cloak from the shoulders, trimmed in gold."""
     b = S.get("bulk", 1.0)
-    c0, c1, gold = rgb(S["coat"]), rgb(S["hem"]), rgb("e2bd62")
+    c0, c1, gold = rgb(S["coat"]), rgb(S["hem"]), GOLD
     cols, rows = 14, 11
     def weight(p):
         if p.z > 1.25: return {"chest": 1.0}
@@ -429,9 +572,9 @@ def cape(m, S, length, spread):
         for i in range(cols + 1):
             a = math.pi + (i / cols - .5) * (2.3 + spread * k)
             fold = 1 + .13 * k * math.cos(i * math.pi / 1.75)
-            r = (.19 * b + spread * .3 * k ** 1.2) * fold
+            r = (.2 * b + spread * .36 * k ** 1.2) * fold
             z = 1.43 - length * k + .05 * k ** 3 * math.cos(i * math.pi / 2.3)
-            grid.append(V(math.sin(a) * r, math.cos(a) * r * .9 - .015 - .08 * k, z))
+            grid.append(V(math.sin(a) * r, math.cos(a) * r * .9 - .03 - .1 * k, z))
     faces = [[j * (cols + 1) + i, j * (cols + 1) + i + 1, (j + 1) * (cols + 1) + i + 1, (j + 1) * (cols + 1) + i] for j in range(rows) for i in range(cols)]
     base = len(m.v)
     m.add(grid, faces, CLOTH, c0, weight)
@@ -444,11 +587,6 @@ def cape(m, S, length, spread):
     hem = [out(grid[rows * (cols + 1) + i]) for i in range(cols + 1)]
     for i in range(cols):
         m.add([hem[i], hem[i + 1], hem[i + 1] + V(0, 0, .03), hem[i] + V(0, 0, .03)], [[0, 1, 2, 3]], METAL, gold, weight, .5)
-    for edge, inward in ((0, 1), (cols, -1)):
-        for j in range(rows):
-            a, c = grid[j * (cols + 1) + edge], grid[(j + 1) * (cols + 1) + edge]
-            d = (grid[j * (cols + 1) + edge + inward] - a).normalized() * .022
-            m.add([out(a), out(a + d), out(c + d), out(c)], [[0, 1, 2, 3]], METAL, gold, weight, .5 * (j / rows) ** 2)
 
 CAPES = {"fire": (.95, .22), "nature": (.9, .2), "darkness": (1.12, .3), "light": (1.08, .24), "wind": (.8, .34), "void": (.95, .26), "catalyst": (1.15, .32), "caster": (.9, .16)}
 
@@ -474,58 +612,106 @@ def spikes(m, S, specs, c0, c1, width, wobble=0.0, mat=GLOW):
 def scalp(angle, lift, r=.19):
     return V(math.sin(angle) * math.cos(lift) * r, math.cos(angle) * math.cos(lift) * r, 1.66 + math.sin(lift) * r)
 
+def tousle(m, S, c0, c1, length, sweep, count=34, mat=CLOTH, wob=0.0, fringe=True, sides=True):
+    """Short layered anime hair: a cap, then locks flowing from a crown point."""
+    rnd = random.Random(S["name"] + "hair")
+    m.ball((0, -.035, 1.715), .205, mat, mix(c0, BLACK, .35), "head", seg=22, scale=(1.02, .98, .86))
+    golden = 2.39996
+    for i in range(count):
+        a = i * golden
+        up = .25 + 1.25 * ((i + .5) / count)
+        if math.cos(a) > .45 and up < .8: up = .85 + rnd.random() * .2
+        p = scalp(a, up, .19)
+        n = (p - V(0, -.02, 1.68)).normalized()
+        ln = length * (1.05 + rnd.random() * .85)
+        mid = p + n * ln * .55 + sweep * ln * 1.1
+        tip = p + n * ln * .55 + sweep * ln * 3.0 + V(0, 0, ln * .25)
+        tone = rnd.random() * .22
+        m.lock([p - n * .05, mid, tip], .07, mat, mix(c0, BLACK, tone), mix(c1, BLACK, tone * .4), "head", flat=.42, wobble=wob, rows=6, seg=5)
+    # Layered nape so the back of the head is covered: it is what the chase camera sees.
+    for row, (up, count_) in enumerate(((.12, 9), (-.22, 7))):
+        for i in range(count_):
+            a = math.pi + (i / (count_ - 1) - .5) * (2.7 - row * .5)
+            p = scalp(a, up, .19)
+            n = (p - V(0, -.02, 1.68)).normalized()
+            ln = length * (.8 + rnd.random() * .5)
+            m.lock([p - n * .04 + V(0, 0, .03), p + n * ln * .3 + V(0, 0, -ln * .35), p + n * ln * .45 + V(0, 0, -ln * .85) + sweep * ln * .5],
+                   .07, mat, mix(c0, BLACK, .18), mix(c1, BLACK, .1), "head", flat=.4, wobble=wob * .5, rows=6, seg=5)
+    if fringe:
+        for i, x in enumerate((-.11, -.06, -.012, .04, .09, .125)):
+            z = 1.752 + abs(x) * .2 + rnd.random() * .02
+            m.lock([(x * .45, .1, 1.87), (x * .95 + .015, .22, 1.825), (x * 1.25 + .03, face_y(min(.16, abs(x * 1.25 + .03)), z) + .03, z)], .042, mat, c0, c1, "head", flat=.3, rows=6, seg=5)
+    if sides:
+        for k in (-1, 1):
+            m.lock([(k * .16, .03, 1.8), (k * .215, .07, 1.68), (k * .185, .095, 1.56)], .046, mat, c0, c1, "head", flat=.4, wobble=wob * .5)
+
 def hair(m, S):
     kind = S.get("hair")
     c0, c1 = rgb(S["color"]), rgb(S["accent2"])
     rnd = random.Random(S["name"] + "hair")
-    if kind in ("flame", "bolt", "frost", "shadow", "crop"):
-        height = {"flame": .34, "bolt": .36, "frost": .26, "shadow": .28, "crop": .17}[kind]
-        sweep = {"flame": V(0, -.18, .12), "bolt": V(0, -.12, .14), "frost": V(.1, -.14, .02), "shadow": V(-.12, -.15, -.1), "crop": V(.04, -.1, .02)}[kind]
-        base_col = c0 if kind not in ("shadow", "crop") else rgb("1c1430")
-        if kind == "frost": base_col = (1, 1, 1)
-        tip_col = c1 if kind != "frost" else mix(c0, (1, 1, 1), .35)
-        wob = {"flame": 1.0, "bolt": .5, "shadow": .4}.get(kind, 0)
-        mat = GLOW if kind in ("flame", "bolt") else CLOTH
-        m.ball((0, -.025, 1.71), .202, mat, base_col, "head", seg=20, scale=(1.02, 1, .86))
-        for i in range(24):
-            ring = i % 3
-            a = i / 24 * math.tau * 3 + ring * .4
-            lift = .4 + ring * .4
-            front = math.cos(a)
-            if front > .6 and ring == 0: lift = .8
-            p = scalp(a, lift, .18)
-            n = (p - V(0, 0, 1.66)).normalized()
-            length = height * (.6 + rnd.random() * .45)
-            mid = p + n * length * .55 + sweep * .25 + V(0, 0, length * .15)
-            tip = p + n * length * .6 + sweep + V(0, 0, length * (.55 if kind == "bolt" else .35 if kind == "flame" else .05))
-            if kind == "bolt":
-                mid += V(rnd.uniform(-.04, .04), rnd.uniform(-.04, .04), .03)
-            tone = (.34, .0, .16)[ring]
-            m.lock([p - n * .05, mid, tip], .078, mat, mix(base_col, (0, 0, 0), tone), mix(tip_col, (0, 0, 0), tone * .5), "head", flat=.5, wobble=wob)
-        # Swept fringe and two long side locks frame the face.
-        lean = 1 if sweep.x >= 0 else -1
-        for i in range(5):
-            x = (i - 2) * .06
-            m.lock([(x * .5, .1, 1.87), (x * 1.2 + .03 * lean, .215, 1.81), (x * 1.7 + .07 * lean, .2, 1.72 + abs(i - 2) * .012)], .046, mat, base_col, tip_col, "head", flat=.35)
-        if kind != "crop":
-            for k in (-1, 1):
-                m.lock([(k * .15, .07, 1.8), (k * .22, .09, 1.66), (k * .19, .1, 1.5)], .045, mat, base_col, tip_col, "head", flat=.4, wobble=wob * .6)
-    elif kind in ("flow", "gale"):
-        base_col = c0 if kind == "flow" else (1, 1, 1)
-        m.ball((0, -.03, 1.71), .21, CLOTH, base_col, "head", seg=14, scale=(1.02, 1, .9))
+    white = (1, 1, 1)
+    if kind == "flame":
+        tousle(m, S, rgb("c8140a"), rgb("ff6a1a"), .17, V(0, -.05, .03), wob=.5)
+    elif kind == "frost":
+        tousle(m, S, rgb("c8dcf8"), white, .16, V(.03, -.06, .015))
+    elif kind == "bolt":
+        tousle(m, S, rgb("d89a00"), rgb("fff070"), .19, V(0, -.03, .11), count=38, mat=CLOTH, wob=.25)
+        for a, h in ((-.6, .3), (0, .37), (.7, .3), (2.6, .26), (3.6, .26)):
+            p = scalp(a, 1.0, .18)
+            m.lock([p, p + V(math.sin(a) * .07, math.cos(a) * .05 - .04, h * .55), p + V(math.sin(a) * .06, -.1, h)], .055, GLOW, c0, c1, "head", flat=.4)
+    elif kind == "leaf":
+        tousle(m, S, rgb("1f7a2a"), rgb("8af050"), .14, V(-.03, -.06, .045))
+        for i in range(7):
+            a = math.pi * .55 + i / 6 * math.pi * .9
+            p = scalp(a, .75, .2)
+            n = (p - V(0, 0, 1.68)).normalized()
+            m.shard(p, p + n * .17 + V(0, -.05, .05), .06, CLOTH, rgb("1d5a25"), c0, "head", flat=.16, wobble=.25, belly=.45)
+    elif kind == "shadow":
+        tousle(m, S, rgb("3a1470"), rgb("b060ff"), .18, V(-.05, -.05, .05), wob=.35)
+    elif kind == "waves":
+        # A wavy bob with two long tresses that ripple like water.
+        deep, foam = rgb("3a78e0"), rgb("d8f4ff")
+        tousle(m, S, deep, foam, .13, V(.06, -.06, -.04), count=30, sides=False)
         for i in range(9):
-            a = math.pi + (i - 4) * .36
-            p = scalp(a, .55)
+            a = math.pi + (i - 4) * .34
+            p = scalp(a, .35, .2)
             out = V(math.sin(a), math.cos(a), 0)
-            if kind == "flow":
-                pts = [p, p + out * .12 + V(0, 0, -.14), p + out * .16 + V(.04 * (i % 3 - 1), 0, -.42), p + out * .28 + V(0, -.05, -.62)]
-            else:
-                # Short, thick swirls that curl to one side.
-                pts = [p, p + out * .08 + V(.06, -.02, .13), p + out * .1 + V(.2, -.08, .12), p + out * .08 + V(.31, -.12, .02 + (i % 2) * .08)]
-            wide = [.075, .085, .055, .004] if kind == "gale" else [.055, .05, .03, .004]
-            side = (0, .15, 1) if kind == "gale" else (math.cos(a), -math.sin(a), 0)
-            m.ribbon(pts, wide, GLOW, base_col, c0 if kind == "gale" else c1, "head", side=side, wobble=.9)
-        m.ribbon([(0, .1, 1.87), (.08, .2, 1.84), (.17, .18, 1.73)], [.05, .035, .004], GLOW, base_col, c1, "head", wobble=.3)
+            m.lock([p, p + out * .09 + V(0, 0, -.14), p + out * .03 + V(.04, 0, -.27), p + out * .14 + V(0, -.02, -.36)], .085, CLOTH, deep, foam, "head", flat=.35, wobble=.6, rows=9)
+        for k in (-1, 1):
+            m.lock([(k * .17, .03, 1.78), (k * .235, .06, 1.6), (k * .17, .1, 1.46), (k * .25, .06, 1.3)], .05, CLOTH, deep, foam, "head", flat=.35, wobble=.8, rows=10)
+    elif kind == "gale":
+        tousle(m, S, rgb("dfe8f8"), white, .19, V(.16, -.07, .02), wob=.7)
+        m.ribbon([(-.05, -.12, 1.86), (.14, -.24, 1.98), (.36, -.34, 1.9), (.5, -.42, 2.0)], [.03, .045, .03, .003], GLOW, white, c1, "head", side=(0, .2, 1), wobble=.9)
+        m.ribbon([(-.1, -.14, 1.78), (-.32, -.26, 1.82), (-.46, -.34, 1.68), (-.62, -.4, 1.74)], [.03, .04, .026, .003], GLOW, white, c1, "head", side=(0, .2, 1), wobble=.9)
+    elif kind == "radiant":
+        gold, pale = rgb("e8b840"), rgb("fff4c0")
+        tousle(m, S, gold, pale, .13, V(0, -.08, -.01), count=30)
+        for i in range(7):
+            a = math.pi + (i - 3) * .3
+            p = scalp(a, .3, .2)
+            out = V(math.sin(a), math.cos(a), 0)
+            m.lock([p, p + out * .09 + V(0, -.03, -.2), p + out * .11 + V(0, -.05, -.45), p + out * .2 + V(0, -.08, -.62)], .078, CLOTH, gold, pale, "head", flat=.32, wobble=.5, rows=10)
+    elif kind == "crown":
+        # Earth: swept bronze hair under a stone-and-gold crest.
+        tousle(m, S, rgb("6a3e18"), rgb("d89a4a"), .15, V(0, -.07, .06), sides=False)
+        stone, gem = rgb("a8742c"), rgb("ffd870")
+        plate(m, [(-.12, .17, 1.76), (0, .2, 1.74), (.12, .17, 1.76), (.08, .18, 1.81), (0, .21, 1.8), (-.08, .18, 1.81)], .02, METAL, stone, "head", edge=gem)
+        m.shard((0, .17, 1.79), (0, .12, 2.07), .075, METAL, stone, gem, "head", flat=.35, belly=.3)
+        for k in (-1, 1):
+            m.shard((k * .13, .12, 1.8), (k * .23, .04, 1.99), .055, METAL, stone, gem, "head", flat=.4, belly=.3)
+            m.shard((k * .18, .02, 1.72), (k * .31, -.1, 1.86), .06, METAL, stone, gem, "head", flat=.4, belly=.3)
+    elif kind == "knight":
+        # Metal: a closed helm with a lit visor and a swept crest.
+        steel, dk = rgb("b8c0d0"), rgb("3a404e")
+        rings(m, [(z, rx * 1.1, ry * 1.1, y, "head") for z, rx, ry, y in HEAD_RINGS[3:]], METAL, steel, seg=24, a0=.85, a1=math.tau - .85)
+        rings(m, [(z, rx * 1.1, ry * 1.1, y, "head") for z, rx, ry, y in HEAD_RINGS[5:]], METAL, steel, seg=16, a0=-.85, a1=.85)
+        def cheek(side, s):
+            plate(m, [(s * .17, .13, 1.66), (s * .06, .21, 1.6), (s * .018, .2, 1.49), (s * .1, .17, 1.48), (s * .18, .09, 1.55)], .022, METAL, steel, "head", edge=dk)
+            m.shard((s * .19, .02, 1.72), (s * .27, -.2, 1.98), .07, METAL, dk, steel, "head", flat=.22, belly=.3)
+            plate(m, [(s * .02, .232, 1.655), (s * .14, .19, 1.685), (s * .145, .188, 1.665), (s * .03, .232, 1.635)], .004, GLOW, mix(c0, (1, 1, 1), .5), "head")
+        both(cheek)
+        plate(m, [(-.02, .225, 1.74), (.02, .225, 1.74), (.012, .235, 1.56), (-.012, .235, 1.56)], .016, METAL, dk, "head", edge=steel)
+        m.shard((0, .13, 1.86), (0, -.18, 2.16), .085, METAL, steel, (1, 1, 1), "head", flat=.14, belly=.4)
     elif kind == "antlers":
         leaf, deep = c0, rgb("1d4d22")
         m.ball((0, -.02, 1.72), .205, CLOTH, deep, "head", seg=12, scale=(1, 1, .82))
@@ -552,6 +738,10 @@ def hair(m, S):
         for s in (-1, 1):
             m.shard((s * .13, .08, 1.82), (s * .27, .02, 2.02), .055, METAL, stone, gem, "head", flat=.7)
     elif kind == "void":
+        halo, hi = rgb(S["color"]), rgb(S["accent2"])
+        m.ring((0, -.18, 1.74), .36, .03, GLOW, halo, "head", tilt=(math.pi / 2, 0, 0), wobble=.35)
+        m.ring((0, -.19, 1.76), .45, .012, GLOW, hi, "head", tilt=(math.pi / 2, .2, 0), gap=.18, wobble=.6)
+        m.ball((0, -.035, 1.715), .2, CLOTH, rgb("1a0a2c"), "head", seg=20, scale=(1.04, 1, .9))
         m.ring((0, -.02, 2.04), .15, .022, GLOW, c0, "head", tilt=(math.pi / 2, 0, 0), wobble=.3)
         m.ring((.09, -.02, 2.2), .07, .015, GLOW, c1, "head", tilt=(math.pi / 2, .6, 0), wobble=.5)
         m.ribbon([(0, -.02, 1.86), (-.06, -.02, 1.93), (.0, -.02, 1.9)], [.02, .02, .02], GLOW, c0, c1, "head", wobble=.4)
@@ -683,12 +873,35 @@ def chain(m, pts, color, weight):
 
 # -- element outfits -------------------------------------------------------------
 def pauldrons(m, S, size, color0, color1, mat=METAL, count=3):
-    for side, s in (("R", 1), ("L", -1)):
-        base = V(s * .2 * S.get("bulk", 1), 0, 1.38)
-        m.ball(base, size * .55, mat, color0, "chest", seg=8, scale=(1.25, 1, .7))
+    """Layered shoulder guards with a swept crest of count points."""
+    b = S.get("bulk", 1.0)
+    trim = palette(S)["trim"]
+    def one(side, s):
+        base = V(s * .2 * b, -.005, 1.385)
+        for layer in range(3):
+            r = size * (1.05 - layer * .14)
+            c = base + V(s * layer * size * .42, 0, -layer * size * .36)
+            verts, faces, seg, rows = [], [], 14, 4
+            for j in range(rows + 1):
+                t = (j / rows) * math.pi * .5
+                for i in range(seg):
+                    a = math.tau * i / seg
+                    v = V(math.cos(a) * math.cos(t) * r * 1.05, math.sin(a) * math.cos(t) * r * 1.0, math.sin(t) * r * .78)
+                    v = Matrix.Rotation(s * (.3 + layer * .22), 3, "Y") @ v
+                    verts.append(c + v)
+            for j in range(rows):
+                for i in range(seg):
+                    p, q = j * seg + i, j * seg + (i + 1) % seg
+                    faces.append([p, q, q + seg, p + seg])
+            m.add(verts, faces, mat, color0, "chest")
+            for i in range(seg):
+                p, q = verts[i], verts[(i + 1) % seg]
+                up = V(0, 0, .016)
+                m.add([p * 1.0, q * 1.0, q + up, p + up], [[0, 1, 2, 3]], METAL, trim, "chest")
         for i in range(count):
-            tip = base + V(s * size * (1.5 - i * .35), -i * size * .35, size * (.35 + i * .65))
-            m.shard(base + V(s * .02, -i * .03, 0), tip, size * .42, mat, color0, color1, "chest", flat=.45, belly=.3)
+            tip = base + V(s * size * (1.9 - i * .45), -i * size * .35, size * (.8 + i * .45))
+            m.shard(base + V(s * size * (.65 - i * .2), -i * .025, size * .35), tip, size * .34, mat, color0, color1, "chest", flat=.4, belly=.28)
+    both(one)
 
 def outfit(m, S):
     kind = S.get("extra")
@@ -1099,11 +1312,13 @@ def signature(arm, S, ready):
                tR=(-.08, -.22, 0), tL=(.18, .22, 0), sL=(-.2, 0, 0), t1=(-.45, 0, 0), t2=(-.4, 0, 0), dR=(0, -.45, 0), dL=(0, .45, 0))
     dance = p(hp=(0, 0, .25), c=(.12, .12, .2), h=(-.05, -.1, -.25), aR=(2.5, -.9, 0), fR=(.6, 0, 0), aL=(.5, 1.35, 0), fL=(.3, 0, 0),
               tR=(.85, -.05, 0), sR=(-1.65, 0, 0), tL=(-.08, .1, 0), t1=(-.5, 0, .4), t2=(-.4, 0, .4), dR=(0, -.9, 0), dL=(0, .6, 0))
+    # Square-on with the hands open at the sides, as on the reference board.
+    hero = p(hp=(0, 0, 0), c=(.06, 0, -.1), h=(0, 0, .18), aR=(.1, -.36, 0), fR=(.4, 0, 0), wR=(-1.35, 0, -.15), aL=(.1, .36, 0), fL=(.4, 0, 0), wL=(-1.35, 0, .15),
+             tR=(-.02, -.09, 0), sR=(-.03, 0, 0), tL=(.08, .11, 0), sL=(-.1, 0, 0), t1=(-.12, 0, 0), t2=(-.08, 0, 0))
     ready_low = p(hp=(0, 0, -.4), c=(-.35, 0, -.1), h=(.3, 0, .4), aR=(-.75, -.6, 0), fR=(.5, 0, 0), wR=(-.8, 0, 0), aL=(1.3, .3, 0), fL=(.9, 0, 0),
                   tR=(-.4, -.3, 0), sR=(-.55, 0, 0), tL=(.95, .3, 0), sL=(-1.2, 0, 0), t1=(-.5, 0, -.3))
-    chosen, depth = {"fire": (salute, -.02), "water": (dance, 0), "lightning": (ready_low, -.24), "ice": (point, -.08), "nature": (dance, 0),
-                     "earth": (cross, -.24), "wind": (dance, .02), "light": (salute, .02), "dark": (shoulder, -.03), "metal": (shoulder, -.04),
-                     "void": (gather, -.08)}.get(kind, (shoulder, -.04))
+    chosen, depth = {"water": (dance, 0), "nature": (dance, 0), "wind": (dance, .02), "dark": (shoulder, -.03),
+                     "void": (gather, -.08), "lightning": (ready_low, -.24), "metal": (shoulder, -.04)}.get(kind, (hero, -.01))
     keys = []
     for i in range(5):
         s = math.sin(i / 4 * TAU)
@@ -1169,28 +1384,28 @@ def F(name, color, accent2, coat_, hem, **kw):
     return dict(name=name, color=color, accent2=accent2, coat=coat_, hem=hem, trim=coat_, **kw)
 
 SPECS = [
-    # fighters (file name = element)
-    F("fire", "ff4a1c", "ffc02a", "3a0d0a", "d8260c", hair="flame", extra="fire", weapon="flameblade", wisps=14),
-    F("water", "2a8cff", "8ae8ff", "0c1f52", "1f6ae0", hair="flow", extra="water", weapon="rings", dual=True, stance="light"),
-    F("lightning", "ffd21e", "fff6a0", "17140c", "8a6c08", hair="bolt", extra="lightning", weapon="boltblade", wisps=10, bulk=.94),
-    F("ice", "7fd0ff", "eaffff", "dce8fa", "4a8ae0", hair="frost", extra="ice", weapon="crystalblade", wisps=6),
-    F("nature", "4fe04a", "d8ff7a", "0f2e16", "3c9a2a", hair="antlers", extra="nature", weapon="staff", stance="polearm"),
-    F("earth", "e0a040", "ffd870", "1f160e", "7a5630", hair="rock", extra="earth", weapon="gauntlets", dual=True, stance="heavy", bulk=1.42, length=.7, wisps=3),
-    F("wind", "d8ecff", "9ac8ff", "e8eef8", "6a9ae0", hair="gale", extra="wind", weapon="fans", dual=True, stance="light", bulk=.92),
-    F("light", "ffe27a", "ffffff", "f4ecd8", "d8b040", hair="frost", extra="light", weapon="sword", wisps=4),
-    F("darkness", "9a3cff", "e070ff", "0e0818", "35145a", hair="shadow", extra="dark", weapon="scythe", stance="polearm", ragged=.8),
-    F("metal", "aab8d0", "ffffff", "1b1f29", "5a6478", hair="crop", extra="metal", weapon="greatblade", stance="heavy", bulk=1.22, wisps=0, ragged=.3),
-    F("void", "e040ff", "7a5cff", "12061f", "4a0e78", hair="void", extra="void", weapon="voidorb", stance="light", bulk=.9, length=.8, wisps=5),
+    # fighters (file name = element), following the reference board
+    F("fire", "ff4a1c", "ffc02a", "a8140e", "ff3818", hair="flame", extra="fire", weapon="flameblade", wisps=10, plate="3a1016", suit="1c1018"),
+    F("water", "2a8cff", "8ae8ff", "1b55c8", "8fd0ff", hair="waves", extra="water", weapon="rings", dual=True, stance="light", female=True, wisps=7, plate="163066", edge="cfe8ff", armour=.3, flare=.37),
+    F("lightning", "ffd21e", "fff6a0", "564414", "e8aa10", hair="bolt", extra="lightning", weapon="boltblade", wisps=9, bulk=.96, plate="b88a10", edge="ffe070", suit="17141c"),
+    F("ice", "7fd0ff", "eaffff", "e8f0ff", "5a96e8", hair="frost", extra="ice", weapon="crystalblade", wisps=6, plate="9ab8e0", edge="ffffff", suit="16223e", flare=.34),
+    F("nature", "4fe04a", "d8ff7a", "2a7a2c", "8ad848", hair="leaf", extra="nature", weapon="staff", stance="polearm", wisps=6, plate="1c3a1c", suit="121c14"),
+    F("earth", "e0a040", "ffd870", "6a4420", "c08a40", hair="crown", extra="earth", weapon="gauntlets", dual=True, stance="heavy", bulk=1.28, length=.8, wisps=2, plate="9a6c30", armour=1.0, suit="1e150e", collar=.6),
+    F("wind", "d8ecff", "9ac8ff", "eef2fa", "a8c8f8", hair="gale", extra="wind", weapon="fans", dual=True, stance="light", bulk=.94, wisps=5, plate="dfe8f6", edge="7fb8f0", suit="1c2848", armour=.3, flare=.37),
+    F("light", "ffe27a", "ffffff", "f6efdc", "e8c050", hair="radiant", extra="light", weapon="sword", wisps=4, plate="f0e0b0", edge="d8a830", suit="3a3044", skin="a08a9a", armour=.8),
+    F("darkness", "9a3cff", "e070ff", "3a1266", "8a2ad0", hair="shadow", extra="dark", weapon="scythe", stance="polearm", ragged=.9, plate="1c0c30", edge="a868e0", suit="0e0a16", wisps=8),
+    F("metal", "aab8d0", "ffffff", "2c3240", "7a8498", hair="knight", extra="metal", weapon="greatblade", stance="heavy", bulk=1.14, wisps=0, plate="8a94a8", edge="e8ecf4", armour=1.0, collar=.8, faceless=True),
+    F("void", "e040ff", "7a5cff", "240a40", "7a18c0", hair="void", extra="void", weapon="voidorb", stance="light", bulk=.9, length=.9, wisps=5, plate="1a0a30", edge="d070ff", faceless=False, skin="3a2450", eyes="ff90ff"),
     # enemies
-    F("elementless", "c8c4e0", "8880a8", "1c1a26", "4a4660", extra="", hair="horns", weapon="sword", ragged=1.0, wisps=0, length=.75),
-    F("caster", "b070ff", "d0b0ff", "241638", "56387a", hair="hood", extra="", weapon="staff", stance="polearm", wisps=3, open=False),
-    F("bulwark", "a8b4c8", "e0e8ff", "20242e", "626c80", hair="helm", extra="shield", weapon="hammer", stance="heavy", bulk=1.4, length=.6, wisps=0),
-    F("flanker", "6affc8", "c0ffe8", "10241f", "24705a", hair="hood", extra="", weapon="daggers", dual=True, bulk=.85, length=.55, wisps=2),
-    F("warden", "8ae070", "d8ff9a", "14241a", "3e6a38", hair="horns", extra="armour", weapon="trident", stance="polearm", bulk=1.12),
-    F("wisp", "ffe860", "ffffff", "2a2610", "8a7820", hair="void", extra="void", weapon="voidorb", stance="light", bulk=.75, length=.5, wisps=8),
-    F("elite", "ff6a4a", "ffc0a0", "24100e", "70302a", hair="helm", extra="armour", weapon="greatblade", stance="heavy", bulk=1.3, wisps=6, ragged=.5),
-    F("titan", "ffb040", "ffe090", "2a2018", "6a5238", hair="rock", extra="earth", weapon="hammer", stance="heavy", bulk=1.75, length=.65, wisps=4),
-    F("catalyst", "f0e8ff", "c080ff", "1a1028", "d8d0f0", hair="void", extra="catalyst", weapon="scythe", stance="polearm", bulk=1.05, wisps=14),
+    F("elementless", "c8c4e0", "8880a8", "1c1a26", "4a4660", extra="", hair="horns", weapon="sword", ragged=1.0, wisps=0, length=.75, faceless=True, edge="6f6a80", armour=.5),
+    F("caster", "b070ff", "d0b0ff", "241638", "56387a", hair="hood", extra="", weapon="staff", stance="polearm", wisps=3, open=False, faceless=True, edge="6f6a80", armour=.5),
+    F("bulwark", "a8b4c8", "e0e8ff", "20242e", "626c80", hair="helm", extra="shield", weapon="hammer", stance="heavy", bulk=1.4, length=.6, wisps=0, faceless=True, edge="6f6a80", armour=.5),
+    F("flanker", "6affc8", "c0ffe8", "10241f", "24705a", hair="hood", extra="", weapon="daggers", dual=True, bulk=.85, length=.55, wisps=2, faceless=True, edge="6f6a80", armour=.5),
+    F("warden", "8ae070", "d8ff9a", "14241a", "3e6a38", hair="horns", extra="armour", weapon="trident", stance="polearm", bulk=1.12, faceless=True, edge="6f6a80", armour=.5),
+    F("wisp", "ffe860", "ffffff", "2a2610", "8a7820", hair="void", extra="void", weapon="voidorb", stance="light", bulk=.75, length=.5, wisps=8, faceless=True, edge="6f6a80", armour=.5),
+    F("elite", "ff6a4a", "ffc0a0", "24100e", "70302a", hair="helm", extra="armour", weapon="greatblade", stance="heavy", bulk=1.3, wisps=6, ragged=.5, faceless=True, edge="6f6a80", armour=.5),
+    F("titan", "ffb040", "ffe090", "2a2018", "6a5238", hair="rock", extra="earth", weapon="hammer", stance="heavy", bulk=1.75, length=.65, wisps=4, faceless=True, edge="6f6a80", armour=.5),
+    F("catalyst", "f0e8ff", "c080ff", "1a1028", "d8d0f0", hair="void", extra="catalyst", weapon="scythe", stance="polearm", bulk=1.05, wisps=14, faceless=True, edge="6f6a80", armour=.5),
     F("dummy", "c8a860", "e8d090", "6a4a28", "c8a860", extra="straw", weapon="sword", wisps=0),
 ]
 

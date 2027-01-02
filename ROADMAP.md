@@ -48,6 +48,6 @@ touch feel and difficulty stay "awaiting device testing" until checked on a phon
 ## Not in this upgrade
 LAN multiplayer, story mode, open world.
 
-## Open decision
-The brief lists exactly ten playable elements and says Void is not one. The game currently has an eleventh
-playable fighter, Zeph (Void, "Hollow Oracle").
+## Decisions
+- Zeph (Void) stays playable, although Void is not one of the ten story elements.
+- Character models follow the first of the reference boards. The HUD stays as it is.
