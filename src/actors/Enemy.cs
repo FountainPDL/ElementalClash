@@ -18,12 +18,12 @@ public partial class Enemy : Actor
     {
         var e = new Enemy { B = b, Kind = kind, power = .75f + scale * .25f };
         var pick = (Element)(GD.Randi() % Fighters.All.Length);
-        void Set(string title, Element el, float hp, float spd, float rng, float poise, float weight) { e.Title = title; e.Element = el; e.MaxHp = hp * scale; e.speed = spd; e.range = rng; e.PoiseMax = poise; e.Weight = weight; }
+        void Set(string title, Element el, float hp, float spd, float rng, float poise, float weight) { e.Title = title; e.Element = el; e.MaxHp = hp * scale * (kind == Foe.Dummy ? 1 : Balance.FoeHealth); e.speed = spd; e.range = rng; e.PoiseMax = poise; e.Weight = weight; }
         switch (kind)
         {
             case Foe.Elementless: Set("Elementless", Element.Darkness, 80, 3.4f, 2.1f, 35, 1); break;
             case Foe.Caster: Set("Hollow Caster", pick, 70, 3f, 11, 30, .9f); break;
-            case Foe.Bulwark: Set("Bulwark", Element.Metal, 150, 2.4f, 2.6f, 90, 2.6f); e.ShieldHp = e.ShieldMax = 80 * scale; break;
+            case Foe.Bulwark: Set("Bulwark", Element.Metal, 150, 2.4f, 2.6f, 90, 2.6f); e.ShieldHp = e.ShieldMax = 80 * scale * Balance.FoeHealth; break;
             case Foe.Flanker: Set("Flanker", Element.Wind, 65, 6f, 4.5f, 25, .8f); break;
             case Foe.Warden: Set("Warden", Element.Nature, 110, 2.8f, 9, 45, 1.2f); break;
             case Foe.Wisp: Set("Storm Wisp", Element.Lightning, 55, 3.6f, 8, 20, .7f); e.Flying = true; break;
@@ -165,9 +165,9 @@ public partial class Enemy : Actor
     void Begin(float windup, Swing swing, float cd)
     {
         state = State.Windup;
-        t = windup;
-        cooldown = cd / (Phase > 1 ? 1.35f : 1);
-        rig.Attack(swing, windup, .3f);
+        t = windup * Balance.Windup;
+        cooldown = cd * Balance.Rest / (Phase > 1 ? 1.35f : 1);
+        rig.Attack(swing, t, .3f);
     }
 
     void Attack(Vector3 dir, float dist)

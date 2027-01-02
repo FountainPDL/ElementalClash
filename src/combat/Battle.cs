@@ -12,6 +12,10 @@ public partial class Battle : Node3D
     public Mode Mode;
     public Vfx Vfx;
     public Side Mine, Theirs;
+    public Tutorial Tutorial;
+    public float TimeLimit => (Encounter?.TimeLimit ?? 0) * Balance.TimeLimit;
+    /// Something the player's fighter just did, for the tutorial to tick off.
+    public void Did(Fighter f, string what) { if (f == Active) Tutorial?.Did(what); }
     public Fighter[] Team => Mine.Team;
     public int ActiveIndex => Mine.ActiveIndex;
     public Fighter Active => Mine.Active;
@@ -58,7 +62,7 @@ public partial class Battle : Node3D
         var rule = Mode switch { Mode.Versus or Mode.Tournament => Encounter.Rule, Mode.BossRush or Mode.Domain => HealthRule.Growing, _ => HealthRule.Separate };
         var own = Encounter?.Own ?? Save.Data.Team;
         // Versus bars are deeper so a match has room for both players to answer; a lone fighter gets the most.
-        float depth(int count) => !versus ? 1 : count == 1 ? 7 : 4;
+        float depth(int count) => !versus ? 1 : count == 1 ? 6 : 3.5f;
         Mine = Build(own, true, rule, depth(own.Length), 1, _ => 0);
         Active.Position = new Vector3(0, 0, 8);
         if (versus)
@@ -66,7 +70,7 @@ public partial class Battle : Node3D
             int level = 0;
             foreach (var i in own) level += Save.Level(i);
             level /= own.Length;
-            Theirs = Build(Encounter.Rivals, false, rule, depth(Encounter.Rivals.Length), new[] { .7f, .9f, 1.1f }[Encounter.Skill], _ => level);
+            Theirs = Build(Encounter.Rivals, false, rule, depth(Encounter.Rivals.Length) * Balance.FoeHealth, 1, _ => level);
             var brain = new Brain(this, Theirs, Encounter.Skill);
             foreach (var f in Theirs.Team) f.Brain = brain;
             var first = Theirs.Active;
@@ -76,7 +80,8 @@ public partial class Battle : Node3D
             Vfx.Pillar(first.Position, 1.2f, 4, first.Def.Color);
         }
         AddChild(Camera = new ChaseCamera { B = this });
-        if (Mode == Mode.Training) Say("TRAINING", Colors.White);
+        if (Encounter?.Lesson == true) Tutorial = new Tutorial(this);
+        if (Mode == Mode.Training) Say(Tutorial != null ? "TUTORIAL" : "TRAINING", Colors.White);
         Audio.Music("battle");
     }
 
@@ -236,6 +241,7 @@ public partial class Battle : Node3D
 
     public void Telegraph(Actor owner, Shape shape, Vector3 at, Vector3 dir, float size, float width, float time, Dmg d, Action done = null)
     {
+        if (owner is Enemy) time *= Balance.Windup;
         var node = new Node3D { Position = new Vector3(at.X, .06f, at.Z) };
         var edge = Vfx.Glow(new Color(1, .25f, .1f, .28f), false);
         var fill = Vfx.Glow(new Color(1, .55f, .1f, .45f), false);
@@ -304,6 +310,7 @@ public partial class Battle : Node3D
         var c = Fighters.Of(d.Element).Color;
         bool friendly = !a.Friendly;
         Say(name, c.Lightened(.3f));
+        if (friendly) Tutorial?.Did("react");
         Audio.Play("react");
         Vfx.Shockwave(a.Position, 3, Fighters.Of(first).Color);
         Vfx.Burst(Vfx.Ball, a.Center, new Color(c, .7f), .3f, 2.2f, .3f);
@@ -354,6 +361,7 @@ public partial class Battle : Node3D
         var from = s.Active;
         var to = s.Team[i];
         s.ActiveIndex = i;
+        if (s.Friendly) Tutorial?.Did("switch");
         to.Position = from.Position;
         to.Rotation = from.Rotation;
         to.Knock = Vector3.Zero;
@@ -381,6 +389,7 @@ public partial class Battle : Node3D
         if (!CanAssist(s, i)) return;
         var f = s.Team[i];
         f.AssistCd = 12;
+        if (s.Friendly) Tutorial?.Did("assist");
         var me = s.Active;
         var e = Nearest(me.Position, 30, null, s.Friendly);
         var at = e?.Position ?? me.Position + me.Facing * 5;
@@ -603,7 +612,7 @@ public partial class Battle : Node3D
             if (at.DistanceTo(Active.Position) < 6) at = -at;
             Spawn(wave[i], at, scale);
         }
-        if (Wave > 1) HealTeam(Mine, 12);
+        if (Wave > 1) HealTeam(Mine, Balance.WaveHeal);
     }
 
     public void Intro()
@@ -632,7 +641,8 @@ public partial class Battle : Node3D
         }
         if (Over) return;
         Elapsed += dt;
-        if (Encounter is { TimeLimit: > 0 } && Elapsed > Encounter.TimeLimit) { Say("TIME UP", Colors.Red); Finish(false); return; }
+        Tutorial?.Update(dt);
+        if (TimeLimit > 0 && Elapsed > TimeLimit) { Say("TIME UP", Colors.Red); Finish(false); return; }
         if ((comboTime -= dt) <= 0) Combo = 0;
         foreach (var s in new[] { Mine, Theirs })
         {

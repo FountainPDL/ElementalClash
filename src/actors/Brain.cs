@@ -9,7 +9,7 @@ public class Brain
     readonly Battle battle;
     readonly Side side;
     readonly int skill;
-    float think, attackGap, blockT, reactT = -1, strafe = 1, strafeT, heavyT = -1, calm = 1.4f, switchT = 6;
+    float think, attackGap, blockT, reactT = -1, strafe = 1, strafeT, heavyT = -1, calm = 2.5f, switchT = 6;
     int seen;
     Fighter watched;
 
@@ -54,15 +54,15 @@ public class Brain
         if (close && attackGap <= 0 && !Block)
         {
             me.Face(dir);
-            if (foe.Blocking && Roll < Pick(.15f, .4f, .65f) && !me.Busy) { me.Charge(true); heavyT = .55f; attackGap = 1.2f; return; }
+            if (foe.Blocking && Roll < Pick(.05f, .25f, .65f) && !me.Busy) { me.Charge(true); heavyT = .55f; attackGap = 1.2f; return; }
             me.Press();
-            attackGap = .14f;
+            attackGap = Pick(.55f, .25f, .14f);
             // Step back between strings so there is room to answer.
-            if (Roll < Pick(.22f, .14f, .08f)) attackGap = Pick(1.4f, .9f, .6f);
+            if (Roll < Pick(.45f, .22f, .08f)) attackGap = Pick(2.2f, 1.3f, .6f);
         }
 
         if (think > 0) return;
-        think = Pick(.7f, .42f, .25f);
+        think = Pick(1.3f, .7f, .28f);
         Specials(me, foe, dist, dir);
     }
 
@@ -73,7 +73,7 @@ public class Brain
         if (foe.ActionId != seen)
         {
             seen = foe.ActionId;
-            if (dist < foe.Reach + 4.5f && Roll < Pick(.25f, .5f, .75f)) reactT = Pick(.18f, .1f, .04f);
+            if (dist < foe.Reach + 4.5f && Roll < Pick(.08f, .3f, .7f)) reactT = Pick(.3f, .16f, .05f);
         }
         if (reactT < 0 || (reactT -= dt) >= 0) return;
         reactT = -1;
@@ -84,7 +84,7 @@ public class Brain
 
     void Specials(Fighter me, Fighter foe, float dist, Vector3 dir)
     {
-        float eager = Pick(.25f, .5f, .75f);
+        float eager = Pick(.1f, .3f, .75f);
         float health = me.Hp / me.MaxHp;
         if (me.Awaken >= 100 && !me.Awakened && (health < .7f || Roll < .2f)) { me.Awakening(); return; }
         if (me.Energy >= 100 && dist < 11 && Roll < eager) { me.Burst(); attackGap = 1.5f; return; }

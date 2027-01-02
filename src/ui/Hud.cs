@@ -41,6 +41,38 @@ public partial class Hud : Control
         return Vector2.Zero;
     }
 
+    Rect2 Lesson => new(GetViewportRect().Size.X / 2 - 330, 16, 660, 118);
+
+    /// The current tutorial step, with a pulsing ring on whatever needs pressing.
+    void DrawLesson(Vector2 size)
+    {
+        var step = B.Tutorial?.Current;
+        if (step == null) return;
+        bool done = B.Tutorial.Passed;
+        var card = Lesson;
+        DrawRect(card, new Color(Panel, .88f));
+        DrawRect(card, done ? new Color("70ff90") : Gold, false, 2);
+        Text($"{B.Tutorial.Index + 1}/{Tutorial.Steps.Length}   {step.Title}{(step.Count > 1 && step.Id != "move" ? $"   {(int)B.Tutorial.Progress}/{step.Count}" : "")}", new Vector2(size.X / 2, card.Position.Y + 30), 24, done ? new Color("70ff90") : Gold);
+        Text(step.Text, new Vector2(size.X / 2, card.Position.Y + 66), 18, Ivory);
+        Text("tap this card to skip the step", new Vector2(size.X / 2, card.Position.Y + 100), 14, Colors.Gray);
+        if (done) return;
+        float pulse = .5f + .5f * Mathf.Sin(Time.GetTicksMsec() / 160f);
+        var ring = new Color(1, .82f, .3f, .55f + .45f * pulse);
+        void Circle(Vector2 at, float r) => DrawArc(at, r + 8 + pulse * 8, 0, Mathf.Tau, 48, ring, 5);
+        void Box(Rect2 r) => DrawRect(r.Grow(4 + pulse * 6), ring, false, 4);
+        int mate = (B.ActiveIndex + 1) % B.Team.Length;
+        switch (step.Button)
+        {
+            case "stick": Circle(new Vector2(Save.Data.LeftHanded ? size.X - 190 : 190, size.Y - 160), 62); break;
+            case "portrait": Box(Portrait(mate)); break;
+            case "assist": Box(AssistRect(mate)); break;
+            default:
+                foreach (var b in Defaults) if (b.id == step.Button) Circle(At(b.id), b.r * Scaled);
+                break;
+        }
+        if (step.Id == "pursuit" && B.Active.CanPursue) Text("NOW PRESS JUMP", new Vector2(size.X / 2, size.Y * .4f), 34, Gold);
+    }
+
     Rect2 Portrait(int i) => new(GetViewportRect().Size.X - 236, 104 + i * 76, 220, 66);
     Rect2 AssistRect(int i) => new(GetViewportRect().Size.X - 300, 109 + i * 76, 56, 56);
     static Rect2 PauseRect => new(182, 20, 56, 56);
@@ -97,6 +129,7 @@ public partial class Hud : Control
             }
         if (Editing || B == null) return;
         if (PauseRect.HasPoint(pos)) { OnPause?.Invoke(); return; }
+        if (B.Tutorial?.Current != null && Lesson.HasPoint(pos)) { B.Tutorial.Skip(); return; }
         for (int i = 0; i < B.Team.Length; i++)
         {
             if (Portrait(i).HasPoint(pos)) { B.Switch(i); return; }
@@ -311,12 +344,14 @@ public partial class Hud : Control
         // Objective tracker under the map.
         int foes = B.Enemies.Count;
         Diamond(new Vector2(34, 196), 9, Gold);
-        var objective = B.Theirs != null ? $"{B.Encounter.Title}  ·  {(B.Team.Length == 1 ? "Duel" : "Team battle")}" : B.Mode == Mode.Training ? "Training" : B.Mode == Mode.Survival ? $"Survival  ·  Wave {B.Wave}" : B.Encounter.TimeLimit > 0 ? $"{B.Encounter.Title}  ·  {Mathf.Max(0, Mathf.CeilToInt(B.Encounter.TimeLimit - B.Elapsed))}s" : B.Mode == Mode.TimeAttack ? $"Time  {B.Elapsed:0.0}" : $"Wave {B.Wave}";
+        var objective = B.Theirs != null ? $"{B.Encounter.Title}  ·  {(B.Team.Length == 1 ? "Duel" : "Team battle")}" : B.Mode == Mode.Training ? "Training" : B.Mode == Mode.Survival ? $"Survival  ·  Wave {B.Wave}" : B.TimeLimit > 0 ? $"{B.Encounter.Title}  ·  {Mathf.Max(0, Mathf.CeilToInt(B.TimeLimit - B.Elapsed))}s" : B.Mode == Mode.TimeAttack ? $"Time  {B.Elapsed:0.0}" : $"Wave {B.Wave}";
         Label(objective, new Vector2(52, 203), 20, Gold);
         if (B.Theirs != null) Label($"Defeat {B.Theirs.Active.Def.Name}", new Vector2(52, 228), 17, Ivory);
         else if (B.Mode != Mode.Training) Label(foes > 0 ? $"Defeat the enemies ({foes} left)" : "Stand ready", new Vector2(52, 228), 17, Ivory);
 
         if (B.Combo > 1) { Text($"{B.Combo}", new Vector2(size.X - 380, 130), 46, Gold, 200); Text("HITS", new Vector2(size.X - 380, 164), 18, Ivory, 200); }
+        DrawLesson(size);
+        if (B.Tutorial == null && B.Active.CanPursue) Text("JUMP TO CHASE", new Vector2(size.X / 2, size.Y * .4f), 24, Gold);
         if (B.BannerTime > 0) Text(B.Banner, new Vector2(size.X / 2, size.Y * .31f), 36, B.BannerColor);
         if (B.CutInTime > 0)
         {
@@ -480,7 +515,7 @@ public partial class Hud : Control
         Text(B.Mine.Pool != null ? $"TEAM HEALTH   ·   {f.Def.Name}" : $"Lv. {f.Level}   {f.Def.Title}", at + new Vector2(w / 2, -16), 16, new Color(Ivory, .9f));
         Bar(at, w, 12, f.Hp / f.MaxHp, f.Hp < f.MaxHp * .3f ? Colors.OrangeRed : new Color("96e05a"));
         if (f.Shield > 0) Pill(new Rect2(at, new Vector2(Mathf.Max(5, w * Mathf.Min(1, f.Shield / f.MaxHp)), 5)), new Color(1, .92f, .6f));
-        Text($"{Mathf.CeilToInt(f.Hp)} / {Mathf.RoundToInt(f.MaxHp)}", at + new Vector2(w / 2, 6), 14, Colors.White);
+        Text($"{Mathf.CeilToInt(f.Hp)} / {Mathf.CeilToInt(f.MaxHp)}", at + new Vector2(w / 2, 6), 14, Colors.White);
         Diamond(at + new Vector2(-20, 6), 11, f.Def.Color);
 
         var body = f.Position + Vector3.Up * 1.3f;

@@ -110,7 +110,7 @@ public partial class Main : Node
             Banner("ARCADE", "Fight your way through the realms", Arcade),
             Banner("FREE BATTLE", "1 vs 1 or 3 vs 3", () => FighterSelect(Rivals, Title)),
             Banner("GAME MODES", "Survival, trials, cups and more", Modes),
-            Banner("TRAINING", "Learn every move", Guide),
+            Banner("TRAINING", Save.Data.TutorialDone ? "Learn every move" : "New here? Start the tutorial", Guide),
             Banner("FIGHTERS", "Build your team of three", () => FighterSelect(() => StageSelect(Title, "DONE"), Title)),
             Banner("SETTINGS", "Quality, sound, controls", () => Settings(false)));
         menu.SetAnchorsPreset(Control.LayoutPreset.CenterRight);
@@ -137,10 +137,57 @@ public partial class Main : Node
         grid.AddChild(Card("ELEMENT DOMAINS", "One element  ·  growing bar", Domains));
         grid.AddChild(Card("TIME ATTACK", "Fell a boss as fast as you can", TimeAttack));
         grid.AddChild(Card("BOSS RUSH", "Allies join mid-fight  ·  growing bar", BossRush));
+        grid.AddChild(Card("RECORDS", $"Goals and progress  ·  {Goals().FindAll(g => g.Done).Count}/{Goals().Count}", Records));
         var lan = Card("LAN BATTLE", "Multiplayer  ·  coming soon", () => { });
         lan.Disabled = true;
         grid.AddChild(lan);
         grid.AddChild(Ui.Quick(Ui.Button("BACK", Title, 420, 84)));
+    }
+
+    record Goal(string Name, string Note, int Have, int Need)
+    {
+        public bool Done => Have >= Need;
+    }
+
+    /// Long-term goals, all read from what the save already knows.
+    static System.Collections.Generic.List<Goal> Goals()
+    {
+        var d = Save.Data;
+        int stars = 0, floors = 0, best = 1;
+        foreach (var n in d.TrialStars) { stars += n; if (n > 0) floors++; }
+        for (int i = 0; i < Fighters.All.Length; i++) best = System.Math.Max(best, Save.Level(i));
+        return new()
+        {
+            new("First lesson", "Finish the tutorial", d.TutorialDone ? 1 : 0, 1),
+            new("Contender", "Win 10 fights", d.Wins, 10),
+            new("Champion", "Win 50 fights", d.Wins, 50),
+            new("Duellist", "Win 5 one-on-one matches", d.DuelWins, 5),
+            new("Cup holder", "Win a tournament", d.CupsWon, 1),
+            new("Realm walker", "Clear every arcade stage", d.ArcadeCleared, Encounters.Arcade.Length),
+            new("Climber", "Clear all trial floors", floors, Encounters.Floors),
+            new("Flawless", "Earn every trial star", stars, Encounters.Floors * 3),
+            new("Survivor", "Reach survival wave 10", d.BestWave, 10),
+            new("Giant slayer", "Clear Boss Rush", d.BossRushCleared, 1),
+            new("Unbroken", "Land a 40 hit combo", d.BestCombo, 40),
+            new("Master", "Raise a fighter to level 10", best, 10),
+        };
+    }
+
+    void Records()
+    {
+        var list = Scroll(Body("RECORDS"));
+        var grid = new GridContainer { Columns = 2, SizeFlagsHorizontal = Control.SizeFlags.ShrinkCenter };
+        grid.AddThemeConstantOverride("h_separation", 44);
+        grid.AddThemeConstantOverride("v_separation", 12);
+        list.AddChild(grid);
+        foreach (var g in Goals())
+        {
+            var line = Ui.Label($"{(g.Done ? "DONE" : $"{System.Math.Min(g.Have, g.Need)}/{g.Need}")}   {g.Name}  ·  {g.Note}", 22, g.Done ? Colors.Gold : Ui.Paper);
+            line.HorizontalAlignment = HorizontalAlignment.Left;
+            line.CustomMinimumSize = new Vector2(520, 40);
+            grid.AddChild(line);
+        }
+        list.AddChild(Ui.Row(Ui.Quick(Ui.Button("BACK", Modes, 220))));
     }
 
     static Button Card(string title, string note, Action run)
@@ -291,7 +338,10 @@ public partial class Main : Node
     {
         var v = Body("TRAINING");
         v.AddChild(Ui.Label(Manual, 21, Colors.White, true));
-        v.AddChild(Ui.Row(Ui.Button("ENTER TRAINING", () => FighterSelect(() => StageSelect(() => Start(Mode.Training, null, Save.Data.Arena)), Title), 340), Ui.Button("BACK", Title, 200)));
+        v.AddChild(Ui.Row(
+            Ui.Button(Save.Data.TutorialDone ? "TUTORIAL (DONE)" : "START TUTORIAL", () => Start(Mode.Training, Encounters.Tutorial(), 0), 340),
+            Ui.Button("FREE TRAINING", () => FighterSelect(() => StageSelect(() => Start(Mode.Training, null, Save.Data.Arena)), Title), 340),
+            Ui.Button("BACK", Title, 200)));
     }
 
     void Settings(bool inBattle)
@@ -309,6 +359,7 @@ public partial class Main : Node
         }
         static float Next(float now, float[] values) { foreach (var x in values) if (x > now + .01f) return x; return values[0]; }
         string OnOff(bool b) => b ? "On" : "Off";
+        v.AddChild(Line("Difficulty", Cycle(() => Balance.Names[d.Difficulty], () => d.Difficulty = (d.Difficulty + 1) % 3)));
         v.AddChild(Line("Quality", Cycle(() => new[] { "Low", "Medium", "High" }[d.Quality], () => { d.Quality = (d.Quality + 1) % 3; ApplyQuality(); })));
         v.AddChild(Line("Sound effects", Cycle(() => $"{d.Sfx * 100:0}%", () => d.Sfx = Next(d.Sfx, new[] { 0f, .25f, .5f, .8f, 1f }))));
         v.AddChild(Line("Music", Cycle(() => $"{d.Music * 100:0}%", () => { d.Music = Next(d.Music, new[] { 0f, .25f, .5f, .8f, 1f }); Audio.Music(battle == null ? "menu" : "battle"); })));
@@ -447,8 +498,9 @@ public partial class Main : Node
         string followText = "";
         if (won && mode == Mode.Trial)
         {
-            float left = encounter.TimeLimit - from.Elapsed;
-            int stars = left > encounter.TimeLimit * .45f ? 3 : left > encounter.TimeLimit * .2f ? 2 : 1;
+            float limit = from.TimeLimit;
+            float left = limit - from.Elapsed;
+            int stars = left > limit * .45f ? 3 : left > limit * .2f ? 2 : 1;
             d.TrialStars[encounter.Floor] = Mathf.Max(d.TrialStars[encounter.Floor], stars);
             extra = $"{new string('*', stars)}  {stars} of 3 stars";
             if (encounter.Floor + 1 < Encounters.Floors) (following, followText) = (Encounters.Trial(encounter.Floor + 1), $"FLOOR {encounter.Floor + 2}");
@@ -469,6 +521,12 @@ public partial class Main : Node
             bool record = d.BestTimes[slot] <= 0 || from.Elapsed < d.BestTimes[slot];
             if (record) d.BestTimes[slot] = from.Elapsed;
             extra = record ? "NEW RECORD!" : $"Record {d.BestTimes[slot]:0.0}s";
+        }
+        d.BestCombo = Mathf.Max(d.BestCombo, from.BestCombo);
+        if (won)
+        {
+            d.Wins++;
+            if (from.Theirs != null && from.Team.Length == 1) d.DuelWins++;
         }
         Save.Write();
         GetTree().Paused = true;

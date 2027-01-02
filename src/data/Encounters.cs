@@ -18,6 +18,8 @@ public record Encounter(string Title, int Arena, Foe[][] Waves, Line[] Intro)
     public int[] Own { get; init; }
     public HealthRule Rule { get; init; }
     public int Skill { get; init; } = 1;
+    /// The training yard with step-by-step instructions.
+    public bool Lesson { get; init; }
     public bool Duel => Own is { Length: 1 };
 }
 
@@ -70,6 +72,9 @@ public static class Encounters
     public static Encounter Versus(int[] own, int[] rivals, int arena, int skill, HealthRule rule) =>
         new("Free Battle", arena, System.Array.Empty<Foe[]>(), Say($"Your challenger: {Name(rivals[0])}.")) { Own = own, Rivals = rivals, Skill = skill, Rule = rule };
 
+    public static Encounter Tutorial() =>
+        new("Tutorial", 0, System.Array.Empty<Foe[]>(), Say("Learn the moves one at a time.")) { Own = new[] { 0, 1, 2 }, Lesson = true };
+
     public static readonly string[] CupRounds = { "Quarter-final", "Semi-final", "Final" };
 
     /// Each round's opponent plays better. The team cup shares one bar per side.
@@ -80,7 +85,7 @@ public static class Encounters
         for (int i = 0; i < Fighters.All.Length; i++) pool.Add(i);
         for (int i = 0; i < rivals.Length; i++) { int k = r.Next(pool.Count); rivals[i] = pool[k]; pool.RemoveAt(k); }
         return new(CupRounds[round], r.Next(Arenas.All.Length), System.Array.Empty<Foe[]>(), Say($"{CupRounds[round]}. {Name(rivals[0])} steps forward."))
-            { Own = own, Rivals = rivals, Skill = round, Floor = round, Rule = own.Length == 1 ? HealthRule.Separate : HealthRule.Shared };
+            { Own = own, Rivals = rivals, Skill = Godot.Mathf.Min(2, Save.Data.Difficulty + (round == 2 ? 1 : 0)), Floor = round, Rule = own.Length == 1 ? HealthRule.Separate : HealthRule.Shared };
     }
 
     public const int Floors = 12;

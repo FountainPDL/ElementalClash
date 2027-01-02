@@ -16,6 +16,9 @@ Every push to `main` builds an APK and publishes it under **Releases**. Nothing 
 - Three-fighter teams: switching, switch-in strikes, assists, Trinity Clash team technique.
 - Elemental reactions, projectile clashes, burst-versus-ultimate clash.
 - Perfect dodge, counters (Water, Light, Darkness), escape from holds.
+- Dash strikes, and launch-and-chase: a full heavy attack launches, then jump follows.
+- Interactive tutorial, and a Records screen of long-term goals.
+- Easy, Normal and Hard difficulty (Settings). Easy is the default.
 - Enemy types: melee, caster, shielded, flanker, area control, flying, elite, corrupted echo.
 - Bosses: Ancient Titan (2 phases), The Catalyst (3 phases).
 - Sixteen arenas, Arcade, Survival, Boss Rush, Training, settings, quality tiers, versioned save.
@@ -37,7 +40,6 @@ Health rules:
 - Choreographed cinematics. Ultimates use short camera moves and effects.
 - Wall running.
 - Story mode and an open world (planned for later). `src/data/Encounters.cs` holds the mission and dialogue records it will build on.
-- Shared-health team battles.
 - Balance and performance on real phones have not been measured.
 
 ## Regenerating pictures

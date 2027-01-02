@@ -22,6 +22,10 @@ public partial class Fighter : Actor
     public float OwnMaxHp => maxHp;
     public float Energy, Awaken, AwakenTime, SkillCd, AssistCd, DodgeCd, Shield, Invulnerable;
     float actionT, actionEnd, hitAt, comboReset, dodgeT, sinceDodge = 9, charge, empowered;
+    float dashWindow, chaseTime;
+    Actor chase;
+    /// A foe you launched is still in the air: jump to follow it.
+    public bool CanPursue => chaseTime > 0 && IsInstanceValid(chase) && !chase.Dead && chase.Airborne;
     int combo;
     Hit current;
     bool hitDone, charging, airAttack;
@@ -66,7 +70,7 @@ public partial class Fighter : Actor
 
     public void Cooldowns(float dt)
     {
-        SkillCd -= dt; AssistCd -= dt;
+        SkillCd -= dt; AssistCd -= dt; dashWindow -= dt; chaseTime -= dt;
         if (AwakenTime > 0 && (AwakenTime -= dt) <= 0) Rig.Aura(null);
     }
 
@@ -140,7 +144,7 @@ public partial class Fighter : Actor
         d.Heavy = false; d.NoReact = true;
     }
 
-    protected override float Guard(in Dmg d)
+    float GuardBase(in Dmg d)
     {
         float m = 1 - (Def.Element == Element.Metal ? .15f : 0);
         if (Awakened) m *= 1 - Def.AwakenArmor;
@@ -152,6 +156,8 @@ public partial class Fighter : Actor
         }
         return m;
     }
+
+    protected override float Guard(in Dmg d) => GuardBase(d) * (Friendly ? Balance.Incoming : 1);
 
     protected override void Hurt(in Dmg d, float amount)
     {
@@ -173,7 +179,10 @@ public partial class Fighter : Actor
     public void Press()
     {
         if (B.Clashing) { if (Friendly) B.ClashTap(); return; }
-        if (Disabled || Dead || dodgeT > 0 || Blocking) return;
+        if (Disabled || Dead || Blocking) return;
+        // A press during a dash, or just after it, turns the dash into a strike.
+        if (dashWindow > 0 && !Airborne) { DashStrike(); return; }
+        if (dodgeT > 0) return;
         if (current != null || lockT > .1f) { buffered = true; return; }
         Attack();
     }
@@ -221,6 +230,35 @@ public partial class Fighter : Actor
         Begin(h);
     }
 
+    void DashStrike()
+    {
+        dashWindow = 0; dodgeT = 0; buffered = false; combo = 0;
+        Aim(8);
+        var first = Def.Combo[0];
+        Knock = Facing * 16;
+        Begin(new Hit(Swing.Thrust, first.Damage * 1.8f, first.Reach + .6f, .3f, .1f, .3f, 4, 7, 0, 22));
+        B.Vfx.Shockwave(Position, 2, Def.Color);
+        B.Did(this, "dash");
+    }
+
+    void Pursue()
+    {
+        var t = chase;
+        chaseTime = 0;
+        var to = t.Position - Position; to.Y = 0;
+        var dir = to.LengthSquared() > .01f ? to.Normalized() : Facing;
+        var start = Center;
+        Position = new Vector3(t.Position.X, Mathf.Max(1.2f, t.Position.Y), t.Position.Z) - dir * (t.Radius + 1);
+        Face(dir);
+        current = null; charging = false; lockT = 0; dodgeT = 0;
+        Jump(6); t.Jump(7);
+        Invulnerable = .4f;
+        B.Vfx.Line(start, Center, .18f, Def.Color, .25f);
+        B.Say("PURSUIT", Def.Color);
+        Audio.Play("dodge", 1.4f);
+        B.Did(this, "pursuit");
+    }
+
     void Begin(Hit h)
     {
         float speed = Awakened ? Def.AwakenSpeed : 1;
@@ -250,6 +288,8 @@ public partial class Fighter : Actor
         if (Def.Element == Element.Ice && h.Swing == Swing.Spin) Spikes(reach * .8f, 8);
         if (n == 0) return;
         for (int i = 0; i < n; i++) B.CountHit(Side);
+        B.Did(this, "hit");
+        if (h.Launch > 0 && B.Nearest(Position, reach + 2, Facing, Friendly) is { Boss: false, Weight: < 2.5f } up) { chase = up; chaseTime = 1.2f; }
         Energy = Mathf.Min(100, Energy + 4 + n * 2);
         Awaken = Mathf.Min(100, Awaken + 2 + n);
         HitStop = heavy ? .08f : .035f;
@@ -282,7 +322,9 @@ public partial class Fighter : Actor
             var h = Def.Charged;
             float k = Mathf.Clamp(charge / .7f, .35f, 1);
             if (Def.Element == Element.Lightning) B.Vfx.Bolt(Center, Center + Facing * 6, Def.Color);
-            Begin(h with { Damage = h.Damage * (.5f + .6f * k), Poise = h.Poise * k });
+            // A full charge launches, which opens the way for a chase.
+            Begin(h with { Damage = h.Damage * (.5f + .6f * k), Poise = h.Poise * k, Launch = k >= 1 ? Mathf.Max(h.Launch, 10) : h.Launch });
+            B.Did(this, "charged");
         }
     }
 
@@ -303,11 +345,17 @@ public partial class Fighter : Actor
         Face(dodgeDir);
         current = null; charging = false; buffered = false; lockT = 0; Blocking = false; dodgeQueued = false;
         Rig.CancelAttack();
-        dodgeT = .3f; DodgeCd = .65f; sinceDodge = 0;
+        dodgeT = .3f; DodgeCd = .65f; sinceDodge = 0; dashWindow = .5f;
+        B.Did(this, "dodge");
         Audio.Play("dodge");
     }
 
-    public void Hop() { if (!Disabled && !Dead && !Airborne) { Jump(10); Audio.Play("jump"); } }
+    public void Hop()
+    {
+        if (Disabled || Dead) return;
+        if (CanPursue) Pursue();
+        else if (!Airborne) { Jump(10); Audio.Play("jump"); }
+    }
 
     public void Awakening()
     {
@@ -322,6 +370,7 @@ public partial class Fighter : Actor
         B.Area(Position, 4, new Dmg { Amount = 10, Element = Def.Element, From = Position, Knock = 10, NoReact = true }, Friendly);
         if (Friendly) { B.Camera.Orbit(Position, 1f); if (Save.Data.Cinematics) B.Slow(.3f, .8f); }
         Audio.Play("awaken");
+        B.Did(this, "awaken");
     }
 
     public void SwitchIn()
@@ -354,6 +403,7 @@ public partial class Fighter : Actor
         var c = Def.Color;
         SkillCd = Def.SkillCd * (Awakened ? .7f : 1);
         ActionId++;
+        B.Did(this, "skill");
         current = null; charging = false; buffered = false;
         if (e != null) Face(at - Position);
         // Dashing techniques release at once; the rest wait for the animation's release pose.
@@ -489,6 +539,7 @@ public partial class Fighter : Actor
         current = null; charging = false;
         Aim(20);
         ActionId++;
+        B.Did(this, "burst");
         if (Friendly && B.TryClash(this)) { Rig.Cast(3.5f); return; }
         Invulnerable = Friendly ? 2.2f : .6f;
         buffered = false;
@@ -637,6 +688,7 @@ public partial class Fighter : Actor
         var wanted = Vector3.Zero;
         // Blocking is held: it can cancel a swing's recovery, but not its wind-up.
         bool raise = (Brain?.Block ?? B.Game.Hud.BlockHeld) && !Disabled && !Airborne && dodgeT <= 0 && lockT <= 0 && (current == null || hitDone);
+        if (raise && !Blocking) B.Did(this, "block");
         if (raise && !Blocking)
         {
             blockT = 0; current = null; charging = false; buffered = false; Rig.CancelAttack();
