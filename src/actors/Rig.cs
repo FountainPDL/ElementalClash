@@ -147,7 +147,7 @@ void fragment() { ALBEDO = rim; }";
         r.awaken.Visible = false;
         r.anim = (AnimationPlayer)root.FindChild("AnimationPlayer", true, false);
         r.anim.CallbackModeProcess = AnimationMixer.AnimationCallbackModeProcess.Manual;
-        foreach (var name in new[] { "idle", "run", "charge", "jump", "guard", "pose" })
+        foreach (var name in new[] { "idle", "run", "charge", "jump", "guard", "pose", "launched" })
             r.anim.GetAnimation(name).LoopMode = name == "jump" ? Animation.LoopModeEnum.None : Animation.LoopModeEnum.Linear;
         r.anim.Play("idle");
         r.anim.Advance(GD.Randf() * 2);
@@ -254,7 +254,12 @@ void fragment() { ALBEDO = rim; }";
 
     public void Animate(float dt, float speed, bool airborne, bool dodging, bool charging, bool blocking = false)
     {
-        cast -= dt; hurt -= dt;
+        if (finished) return;
+        cast -= dt; hurt -= dt; land -= dt;
+        // Only a real fall earns a landing squash; a hop over the threshold does not.
+        if (airborne) airTime += dt;
+        else { if (airTime > .25f) land = .22f; airTime = 0; }
+        Bank(dt, speed);
         // The disc stays on the floor while its owner jumps.
         if (blob != null && IsInsideTree()) blob.GlobalPosition = new Vector3(GlobalPosition.X, .04f, GlobalPosition.Z);
         if (dodging) { attackT = 0; perfT = 0; Loop("dodge", 1, dt, .05); }
@@ -280,14 +285,40 @@ void fragment() { ALBEDO = rim; }";
             if (attackT > startup + recover) attackT = 0;
         }
         else if (cast > 0) Loop("cast", 1, dt, .08);
+        else if (hurt > 0 && airborne) Loop("launched", 1, dt, .08);
         else if (hurt > 0) Loop("hurt", 1.4f, dt, .04);
         else if (blocking) Loop("guard", 1, dt, .06);
         else if (charging) Loop("charge", 1, dt, .08);
-        else if (airborne) Loop("jump", 1, dt, .1);
+        else if (airborne) Loop(current == "launched" ? "launched" : "jump", 1, dt, .1);
+        else if (land > 0 && speed <= .12f) Loop("land", 1.3f, dt, .04);
         else if (speed > .12f) Loop("run", .7f + speed * .7f, dt);
         else Loop(Posing ? "pose" : "idle", 1, dt, .18);
         Overlay(dt);
         Trail();
+    }
+
+    float land, airTime, lastYaw, bank;
+    bool finished;
+
+    /// Leans the body into a turn while moving.
+    void Bank(float dt, float speed)
+    {
+        if (!IsInsideTree() || dt <= 0) return;
+        float yaw = GlobalRotation.Y;
+        float turn = Mathf.Wrap(yaw - lastYaw, -Mathf.Pi, Mathf.Pi) / dt;
+        lastYaw = yaw;
+        bank = Mathf.Lerp(bank, speed > .12f ? Mathf.Clamp(turn * .035f, -.22f, .22f) : 0, Mathf.Min(1, dt * 8));
+        var model = GetChild<Node3D>(0);
+        model.Rotation = new Vector3(0, 0, bank);
+    }
+
+    /// Plays "victory" or "defeat" on its own clock once the fight has stopped driving this rig.
+    public void Finale(string clip)
+    {
+        finished = true;
+        if (blob != null) blob.Visible = clip == "victory";
+        anim.CallbackModeProcess = AnimationMixer.AnimationCallbackModeProcess.Idle;
+        anim.Play(clip, .18);
     }
 
     // ---------- weapon trail ----------

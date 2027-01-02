@@ -581,7 +581,20 @@ public partial class Battle : Node3D
         var s = Save.Data;
         if (Mode == Mode.Survival) s.BestWave = Math.Max(s.BestWave, Wave - 1);
         Save.Write();
-        After(1.6f, () => Game.Results(won, this));
+        Curtain(won);
+        After(2.4f, () => Game.Results(won, this));
+    }
+
+    /// The winner strikes a pose and the loser goes down.
+    void Curtain(bool won)
+    {
+        var hero = Active;
+        if (won && !hero.Dead) hero.Rig.Finale("victory");
+        else if (!won) { hero.Visible = true; hero.Rig.Finale("defeat"); }
+        var rival = Theirs?.Active;
+        if (rival == null) return;
+        if (won) { rival.Visible = true; rival.Rig.Finale("defeat"); }
+        else if (!rival.Dead) rival.Rig.Finale("victory");
     }
 
     void SpawnNext()

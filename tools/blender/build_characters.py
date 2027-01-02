@@ -1169,10 +1169,16 @@ def animations(arm, S):
                        (21, merge(up, {"tail2": (-.9, 0, 0), "float": (0, 0, 2.5)}), {"hips": (0, 0, .09)}), (30, up, {"hips": (0, 0, .03)})])
 
     # Attacks: wind-up at 40 %, contact at 55 %, follow-through to 100 %. Code retimes each phase.
+    def blend(a, b, k):
+        keys = set(a) | set(b)
+        return {n: tuple(x + (y - x) * k for x, y in zip(a.get(n, (0, 0, 0)), b.get(n, (0, 0, 0)))) for n in keys}
     def attack(name, wind, hit, follow, wo=None, ho=None):
         base = ready
-        clip(arm, name, [(0, base, {}), (12, merge(base, wind), wo or {}), (17, merge(base, hit), ho or {}),
-                         (22, merge(base, follow), ho or {}), (30, base, {})])
+        w, h, f = merge(base, wind), merge(base, hit), merge(base, follow)
+        wz, hz = wo or {}, ho or {}
+        # Anticipation past the wind-up, an in-between that draws the arc, and an eased recovery.
+        clip(arm, name, [(0, base, {}), (9, blend(base, w, 1.1), wz), (12, w, wz), (15, blend(w, h, .6), blend(wz, hz, .6)), (17, h, hz),
+                         (19, blend(h, f, .75), hz), (22, f, hz), (26, blend(f, base, .65), blend(hz, {}, .65)), (30, base, {})])
 
     step = {"thigh.R": (.65, -.1, 0), "shin.R": (-.6, 0, 0), "thigh.L": (-.45, .1, 0), "shin.L": (-.25, 0, 0)}
     back = {"thigh.R": (-.3, -.1, 0), "shin.R": (-.45, 0, 0), "thigh.L": (.45, .1, 0), "shin.L": (-.7, 0, 0)}
@@ -1214,6 +1220,32 @@ def animations(arm, S):
     frames.append((30, merge(ready, {"root": (0, 0, TAU)}), {}))
     clip(arm, "Spin", frames)
     signature(arm, S, ready)
+    # Touch-down: a quick squash that springs back.
+    squat = merge(ready, {"chest": (-.4, 0, 0), "head": (.25, 0, 0), "thigh.R": (.75, -.2, 0), "shin.R": (-1.35, 0, 0), "thigh.L": (.75, .2, 0), "shin.L": (-1.35, 0, 0),
+                          "arm.R": (-.2, -.75, 0), "arm.L": (-.2, .75, 0), "tail1": (-.6, 0, 0), "tail2": (-.7, 0, 0), "side.R": (0, -.6, 0), "side.L": (0, .6, 0)})
+    clip(arm, "land", [(0, squat, {"hips": (0, 0, -.28)}), (3, squat, {"hips": (0, 0, -.32)}), (9, ready, {})])
+    # Knocked into the air: back arched, limbs trailing.
+    flung = merge(ready, {"root": (.55, 0, 0), "chest": (.5, 0, .2), "head": (.4, 0, 0), "arm.R": (1.9, -.8, 0), "arm.L": (1.5, .9, 0), "fore.R": (.3, 0, 0),
+                          "thigh.R": (.9, -.15, 0), "shin.R": (-.9, 0, 0), "thigh.L": (.25, .15, 0), "shin.L": (-.5, 0, 0), "tail1": (.5, 0, 0), "tail2": (.4, 0, 0)})
+    clip(arm, "launched", [(0, flung, {}), (10, merge(flung, {"root": (.8, 0, 0), "arm.R": (2.2, -.9, 0), "thigh.L": (.55, .15, 0)}), {}), (20, flung, {})])
+    # Victory: sweep the weapon up, then settle into a proud stance.
+    raise_ = merge(ready, {"hips": (0, 0, 0), "chest": (.2, 0, -.2), "head": (.3, 0, .2), "arm.R": (2.95, -.2, 0), "fore.R": (.1, 0, 0), "weapon.R": (-1.5, 0, 0),
+                           "arm.L": (.15, .9, 0), "fore.L": (1.2, 0, 0), "thigh.R": (-.05, -.14, 0), "shin.R": (0, 0, 0), "thigh.L": (.14, .14, 0), "shin.L": (-.18, 0, 0),
+                           "tail1": (-.5, 0, 0), "tail2": (-.4, 0, 0), "side.R": (0, -.4, 0), "side.L": (0, .4, 0)})
+    wind = merge(ready, {"chest": (-.3, 0, .5), "head": (.1, 0, -.4), "arm.R": (-.5, -.5, 0), "fore.R": (.8, 0, 0), "thigh.R": (.4, -.1, 0), "shin.R": (-.8, 0, 0), "thigh.L": (.4, .1, 0), "shin.L": (-.8, 0, 0)})
+    keys = [(0, ready, {}), (7, wind, {"hips": (0, 0, -.14)}), (14, blend(wind, raise_, 1.08), {"hips": (0, 0, .03)}), (20, raise_, {})]
+    for i in range(1, 7):
+        breath = math.sin(i / 6 * math.tau)
+        keys.append((20 + i * 10, merge(raise_, {"chest": (.2 + breath * .04, 0, -.2), "tail2": (-.4 - breath * .15, 0, 0)}), {"hips": (0, 0, breath * .01)}))
+    clip(arm, "victory", keys)
+    # Defeat: stagger, drop to the knees, fall back.
+    hit = merge(ready, {"chest": (.5, 0, .3), "head": (.5, 0, 0), "arm.R": (-.3, -1.0, 0), "arm.L": (-.2, 1.1, 0), "thigh.R": (-.3, -.1, 0), "shin.R": (-.5, 0, 0)})
+    kneel = merge(ready, {"chest": (-.45, 0, 0), "head": (-.5, 0, 0), "arm.R": (.25, -.3, 0), "arm.L": (.25, .3, 0), "fore.R": (.15, 0, 0), "fore.L": (.15, 0, 0), "weapon.R": (-.4, 0, 0),
+                          "thigh.R": (.25, -.14, 0), "shin.R": (-1.85, 0, 0), "thigh.L": (.25, .14, 0), "shin.L": (-1.85, 0, 0), "tail1": (.3, 0, 0), "tail2": (.9, 0, 0)})
+    down = merge(ready, {"root": (1.5, 0, 0), "chest": (.1, 0, .15), "head": (-.15, 0, .5), "arm.R": (.2, -1.3, 0), "arm.L": (.3, 1.1, 0), "fore.R": (.3, 0, 0), "weapon.R": (0, 0, 0),
+                         "thigh.R": (.2, -.22, 0), "shin.R": (-.5, 0, 0), "thigh.L": (0, .16, 0), "shin.L": (-.1, 0, 0), "tail1": (.1, 0, 0), "tail2": (.1, 0, 0)})
+    clip(arm, "defeat", [(0, ready, {}), (5, hit, {"hips": (0, -.08, -.04)}), (15, kneel, {"hips": (0, 0, -.52)}), (24, kneel, {"hips": (0, 0, -.54)}),
+                         (36, down, {"root": (0, 0, .16)}), (40, merge(down, {"head": (.1, 0, .5)}), {"root": (0, 0, .13)}), (45, down, {"root": (0, 0, .14)})])
     # guard: braced low behind crossed arms and weapon.
     keys = []
     for i in range(5):
